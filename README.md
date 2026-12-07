@@ -1,0 +1,77 @@
+# Contribution City
+
+Your GitHub contributions as an isometric 3D city. Every day is a building, as tall as that day's work; quiet days are houses, days off are parks, and stretches of days off become lakes and canals. Your record day rises as Santiago's **Gran Torre Costanera**.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="examples/city-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="examples/city-light.svg">
+    <img src="examples/city-light.svg" alt="A 3D city drawn from 100 days of GitHub contributions, with the Gran Torre Costanera as the record day">
+  </picture>
+</p>
+
+- **Light and dark:** by day the city is plain; at night the windows light up. GitHub shows the one that matches each visitor's theme.
+- **Stable:** each building's shape comes from its date, so the city keeps its look and only grows.
+- **Private work counts:** the numbers include private contributions if your profile shows them. No repository name is ever read.
+- **No dependencies:** one Python file with the standard library. The fonts (Bricolage Grotesque and Inter) are embedded, so the image looks the same everywhere.
+
+## Use it on your profile
+
+1. Create a classic personal access token **with no scopes** at [github.com/settings/tokens/new](https://github.com/settings/tokens/new). It can only read public data, and the contribution calendar is public.
+2. Save it as a secret named `CITY_TOKEN` in your profile repository (the one named like your user).
+3. Add `.github/workflows/city.yml`:
+
+```yaml
+name: Contribution City
+on:
+  schedule: [{cron: "0 9 * * *"}]  # once a day
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  city:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: VicentePareja/contribution-city@v1
+        with:
+          token: ${{ secrets.CITY_TOKEN }}
+          timezone: America/Santiago  # optional: whose "today" it is
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add city-light.svg city-dark.svg
+          git diff --cached --quiet || { git commit -m "Contribution City"; git push; }
+```
+
+4. Show it in your `README.md`:
+
+```html
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="city-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="city-light.svg">
+  <img src="city-light.svg" alt="My GitHub contributions as a city">
+</picture>
+```
+
+To count private contributions, turn on *Include private contributions on my profile* in your profile settings.
+
+| Input | Default | |
+|---|---|---|
+| `token` | (required) | Reads your contribution calendar |
+| `user` | the repository owner | GitHub login to draw |
+| `days` | `100` | How many days |
+| `out` | `.` | Folder for the two images |
+| `timezone` | `UTC` | Decides what "today" is |
+
+## Run it locally
+
+```bash
+GITHUB_TOKEN=<token> python3 city.py --user <login> --timezone America/Santiago
+python3 city.py --data tests/sample.json --out /tmp/city   # no network: from a file of [date, count] pairs
+python3 -m unittest discover tests
+```
+
+## Credits
+
+Code under the [MIT License](LICENSE). Fonts: [Inter](https://github.com/rsms/inter) and [Bricolage Grotesque](https://github.com/ateliertriay/bricolage), SIL Open Font License 1.1 ([fonts/](fonts/)). The tower is drawn after photos of the Gran Torre Costanera on Wikimedia Commons.

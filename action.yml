@@ -1,0 +1,33 @@
+name: Contribution City
+description: Draw your GitHub contributions as an isometric 3D city, in light and dark versions.
+author: Vicente Pareja
+branding:
+  icon: grid
+  color: green
+inputs:
+  token:
+    description: Token that can read your contribution calendar. A classic personal access token with no scopes is enough.
+    required: true
+  user:
+    description: GitHub login to draw.
+    default: ${{ github.repository_owner }}
+  days:
+    description: How many days to draw.
+    default: "100"
+  out:
+    description: Folder for city-light.svg and city-dark.svg.
+    default: "."
+  timezone:
+    description: IANA time zone that decides what "today" is, e.g. America/Santiago.
+    default: UTC
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/city.py" --user "$CITY_USER" --days "$CITY_DAYS" --out "$CITY_OUT" --timezone "$CITY_TZ"
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        CITY_USER: ${{ inputs.user }}
+        CITY_DAYS: ${{ inputs.days }}
+        CITY_OUT: ${{ inputs.out }}
+        CITY_TZ: ${{ inputs.timezone }}
