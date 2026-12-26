@@ -4,9 +4,11 @@ Each day is a building, laid out like GitHub's contribution calendar (weeks x we
 contributions. Small days are houses; empty days are parks, or lakes and canals when they touch each other. Your
 record day is Santiago's Gran Torre Costanera. Two images are written, for GitHub's light and dark themes:
 
-    GITHUB_TOKEN=<token> python city.py --user <login> [--days 100] [--out .] [--timezone America/Santiago]
+    GITHUB_TOKEN=<token> python city.py --user <login> [--days 100] [--meters] [--out .] [--timezone America/Santiago]
 
     -> city-light.svg and city-dark.svg
+
+With --meters, one contribution is one meter: each day is the real landmark closest to that height (landmarks.py).
 
 The token only reads your public contribution calendar. A classic token with no scopes is enough, and private
 contributions are counted (as numbers only) when "Include private contributions on my profile" is turned on.
@@ -21,6 +23,8 @@ import json
 import os
 import sys
 import urllib.request
+
+import landmarks
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -257,9 +261,9 @@ def font_css():
             % (b64("bricolage-800.woff2"), b64("inter-400.woff2"), b64("inter-600.woff2")))
 
 
-def city(days, e, today, t, css):
-    width, height = 860, 470
-    iso = Iso(40)
+def city(days, e, today, t, css, meters=False, power=0.8):
+    width, height = 860, 520 if meters else 470
+    iso = Iso(46 if meters else 40)
     first = days[0][0] - dt.timedelta(days=(days[0][0].weekday() + 1) % 7)  # Sunday of the first week
     cells = [((d - first).days // 7, (d.weekday() + 1) % 7, d, c) for d, c in days]
     weeks = max(c[0] for c in cells) + 1
@@ -291,6 +295,9 @@ def city(days, e, today, t, css):
         else:
             drawing.append(polygon([P(gx + .08, gy + .08), P(gx + .92, gy + .08), P(gx + .92, gy + .92), P(gx + .08, gy + .92)], t["grass"]))
 
+    # In meters: every landmark on one scale. The tallest fills the card; `power` 1 is a true scale, and less than 1 lifts the small ones.
+    real = {day: landmarks.nearest(c, variant(day)) for _, _, day, c in cells if c} if meters else {}
+    top = max((m[0] for m in real.values()), default=1)
     label = None
     for gx, gy, day, c in sorted(cells, key=lambda k: (k[0] + k[1], k[0])):
         if not c:
@@ -298,7 +305,17 @@ def city(days, e, today, t, css):
                 drawing += park(iso, gx, gy, t, variant(day))
             continue
         level = min(3, int(4 * c / peak - 1e-9))
-        if day == e["best_date"]:
+        if meters:
+            m, _, how, _ = real[day]
+            h, base = max(9, 230 * (m / top) ** power), t["greens"][min(3, int(4 * (c / peak) ** 0.5))]
+            if how or m == 300:
+                parts, tip = landmarks.draw(real[day], iso.p, gx, gy, h, base, t) if how else tower(iso, gx, gy, h, t)
+                drawing += parts
+            else:
+                drawing += house(iso, gx, gy, h, base, t, variant(day))
+                tip = iso.p(gx + 0.5, gy + 0.5, h)
+            label = tip if day == e["best_date"] else label
+        elif day == e["best_date"]:
             parts, label = tower(iso, gx, gy, max_height * 1.15, t)
             drawing += parts
         else:
@@ -330,11 +347,14 @@ def city(days, e, today, t, css):
         s.append(line((ex, ey - 4), (ex - 26, ey - 26), t["muted"], 0.8))
         s.append(f'<text x="{ex - 30:.1f}" y="{ey - 30:.1f}" text-anchor="end" font-family="Int" font-weight="600" '
                  f'font-size="12" fill="{t["text"]}">{thousands(e["best"])} in a day · {short_date(e["best_date"])}</text>')
+        if meters:
+            m, name = real[e["best_date"]][:2]
+            s.append(f'<text x="{ex - 30:.1f}" y="{ey - 15:.1f}" text-anchor="end" font-family="Int" font-size="11" fill="{t["muted"]}">{name}, {m} m</text>')
     s.append("</g>")
 
     x = 40
     s.append(f'<text x="{x}" y="62" font-family="Int" font-weight="600" font-size="14" fill="{t["muted"]}">'
-             f'My last {n} days on GitHub</text>')
+             f'My last {n} days on GitHub{", 1 contribution = 1 meter" if meters else ""}</text>')
     figures = [(thousands(e["total"]), "contributions"), (f'{e["best_streak"]} days', "best streak"),
                (thousands(e["best"]), "most in a day"), (f'{e["average"]:.1f}', "daily average")]
     for i, (number, caption) in enumerate(figures):
@@ -354,9 +374,17 @@ def main():
     ap.add_argument("--days", type=int, default=100, help="how many days to draw (default: 100)")
     ap.add_argument("--out", default=".", help="folder for city-light.svg and city-dark.svg")
     ap.add_argument("--timezone", default="UTC", help='IANA time zone that decides what "today" is, e.g. America/Santiago')
+    ap.add_argument("--meters", action="store_true", help="one contribution is one meter: each day is the real landmark closest to that height")
+    ap.add_argument("--power", type=float, default=0.8, help=argparse.SUPPRESS)
     ap.add_argument("--data", help="draw from a JSON file of [date, count] pairs instead of calling GitHub (for tests)")
+    ap.add_argument("--sheet", action="store_true", help="only draw every landmark side by side: landmarks-light.svg and landmarks-dark.svg")
     a = ap.parse_args()
 
+    if a.sheet:
+        for name in THEMES:
+            with open(os.path.join(a.out, f"landmarks-{name}.svg"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(landmarks.sheet(THEMES, name))
+        return
     try:
         from zoneinfo import ZoneInfo
         today = dt.datetime.now(ZoneInfo(a.timezone)).date()
@@ -378,7 +406,7 @@ def main():
     for name, theme in THEMES.items():
         path = os.path.join(a.out, f"city-{name}.svg")
         with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(city(days, e, today, theme, css))
+            f.write(city(days, e, today, theme, css, a.meters, a.power))
         print(f"{path}: {os.path.getsize(path) // 1024} KB")
     print(f"{len(days)} days, {e['total']} contributions, best streak {e['best_streak']}, "
           f"most in a day {e['best']} on {e['best_date']}")

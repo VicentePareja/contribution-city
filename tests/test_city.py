@@ -10,6 +10,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import city  # noqa: E402
+import landmarks  # noqa: E402
 
 
 def sample():
@@ -56,6 +57,38 @@ class DrawingTest(unittest.TestCase):
         files = self.render()
         self.assertIn("#e6ffd9", files["city-dark.svg"])
         self.assertNotIn("#e6ffd9", files["city-light.svg"])
+
+
+class LandmarksTest(unittest.TestCase):
+    def test_a_day_is_as_tall_as_its_landmark(self):
+        for count, name in ((300, "the Gran Torre Costanera"), (828, "the Burj Khalifa"), (5000, "the Burj Khalifa"), (1, "a house"), (10, "a moai")):
+            self.assertIn(name, {landmarks.nearest(count, seed)[1] for seed in range(6)})
+        for count in range(5, 900):
+            for seed in range(4):
+                self.assertLess(abs(landmarks.nearest(count, seed)[0] / count - 1), 0.45, count)
+
+    def test_the_same_day_keeps_its_landmark(self):
+        self.assertEqual(landmarks.nearest(95, 7), landmarks.nearest(95, 7))
+
+    def test_every_one_draws_and_stays_near_its_cell(self):
+        iso = city.Iso(46)
+        for theme in city.THEMES.values():
+            for m in landmarks.LANDMARKS:
+                if not m[2]:
+                    continue
+                parts, tip = landmarks.draw(m, iso.p, 0, 0, 120, theme["greens"][2], theme)
+                points = [tuple(map(float, q.split(","))) for s in parts if "polygon" in s for q in s.split('points="')[1].split('"')[0].split()]
+                self.assertTrue(points, m[1])
+                self.assertLess(max(abs(x) for x, _ in points), 46 * 0.62, m[1])      # half a cell, and a bit
+                self.assertLess(abs(min(y for _, y in points) - (23 / 2 - 120)), 30, m[1])   # it reaches its height
+
+    def test_in_meters(self):
+        with tempfile.TemporaryDirectory() as out:
+            subprocess.run([sys.executable, os.path.join(os.path.dirname(HERE), "city.py"), "--meters", "--data", os.path.join(HERE, "sample.json"), "--out", out], check=True, capture_output=True)
+            with open(os.path.join(out, "city-dark.svg"), encoding="utf-8") as f:
+                svg = f.read()
+        self.assertIn("1 contribution = 1 meter", svg)
+        self.assertRegex(svg, r">(Hyperion, the tallest tree|Torre Entel|a Saturn V|the London Eye), \d+ m<")
 
 
 if __name__ == "__main__":

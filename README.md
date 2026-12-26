@@ -10,10 +10,20 @@ Your GitHub contributions as an isometric 3D city. Every day is a building, as t
   </picture>
 </p>
 
+**Or in meters:** with `meters: true`, one contribution is one meter. A 300-contribution day is the Gran Torre Costanera, 330 is the Eiffel Tower, and 10 is a moai.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="examples/meters-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="examples/meters-light.svg">
+    <img src="examples/meters-light.svg" alt="The same idea in meters: each day is a real landmark, from a moai to the CN Tower">
+  </picture>
+</p>
+
 - **Light and dark:** by day the city is plain; at night the windows light up. GitHub shows the one that matches each visitor's theme.
 - **Stable:** each building's shape comes from its date, so the city keeps its look and only grows.
 - **Private work counts:** the numbers include private contributions if your profile shows them. No repository name is ever read.
-- **No dependencies:** one Python file with the standard library. The fonts (Bricolage Grotesque and Inter) are embedded, so the image looks the same everywhere.
+- **No dependencies:** two Python files with the standard library. The fonts (Bricolage Grotesque and Inter) are embedded, so the image looks the same everywhere.
 
 ## Use it on your profile
 
@@ -62,7 +72,18 @@ To count private contributions, turn on *Include private contributions on my pro
 | `user` | the repository owner | GitHub login to draw |
 | `days` | `100` | How many days |
 | `out` | `.` | Folder for the two images |
+| `meters` | `false` | `true` draws real landmarks, one meter per contribution |
 | `timezone` | `UTC` | Decides what "today" is |
+
+## The landmarks
+
+Each day is the landmark closest in height to its contributions. On small days, which are many, the date picks among the ones that are about as close. Heights are to the tip, from each one's article in the English Wikipedia. The picture lifts the small ones a little (height to the power of 0.8), or a moai next to the Burj Khalifa would be a dot.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="examples/landmarks-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="examples/landmarks-light.svg">
+  <img src="examples/landmarks-light.svg" alt="The landmarks, from a 10-meter moai to the 828-meter Burj Khalifa">
+</picture>
 
 ## Run it locally
 
