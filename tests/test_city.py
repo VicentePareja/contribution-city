@@ -91,5 +91,27 @@ class LandmarksTest(unittest.TestCase):
         self.assertRegex(svg, r">(Hyperion, the tallest tree|Torre Entel|a Saturn V|the London Eye), \d+ m<")
 
 
+class SkylineTest(unittest.TestCase):
+    def test_every_day_once_tallest_at_the_back(self):
+        days = sample()
+        cells, side, _ = city.skyline_cells(days)
+        self.assertEqual(sorted(d for _, _, d, _ in cells), sorted(d for d, _ in days))
+        self.assertEqual(len({(x, y) for x, y, _, _ in cells}), len(days))
+        self.assertTrue(all(0 <= x < side and 0 <= y < side for x, y, _, _ in cells))
+        x, y, _, c = cells[0]
+        self.assertEqual((x, y, c), (0, 0, max(c for _, c in days)))
+        back = [c for x, y, _, c in cells if x + y < side // 2]
+        front = [c for x, y, _, c in cells if x + y > 3 * side // 2]
+        self.assertGreater(sum(back) / len(back), sum(front) / len(front))
+
+    def test_renders_inside_the_card(self):
+        with tempfile.TemporaryDirectory() as out:
+            subprocess.run([sys.executable, os.path.join(os.path.dirname(HERE), "city.py"), "--meters", "--layout", "skyline",
+                            "--data", os.path.join(HERE, "sample.json"), "--out", out], check=True, capture_output=True)
+            with open(os.path.join(out, "city-light.svg"), encoding="utf-8") as f:
+                svg = f.read()
+        self.assertIn("120 in a day · Apr 1", svg)
+
+
 if __name__ == "__main__":
     unittest.main()

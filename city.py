@@ -20,6 +20,7 @@ import base64
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import sys
 import urllib.request
@@ -261,12 +262,34 @@ def font_css():
             % (b64("bricolage-800.woff2"), b64("inter-400.woff2"), b64("inter-600.woff2")))
 
 
-def city(days, e, today, t, css, meters=False, power=0.8):
+def skyline_cells(days):
+    """A square plot, tallest days at the back and quiet ones in front, so every landmark can be seen.
+
+    Cells are filled from the back corner outwards, ring by ring, and within a ring from the middle out.
+    Days go in by height (ties by date), so the same data always gives the same city."""
+    side = math.ceil(math.sqrt(len(days)))
+    spots = sorted(((x, y) for x in range(side) for y in range(side)), key=lambda q: (q[0] + q[1], abs(q[0] - q[1]), q[0]))
+    ranked = sorted(days, key=lambda dc: (-dc[1], dc[0]))
+    # Strictly by height, each ring would be one row of the same landmark. Past the five tallest, each day moves
+    # back or forward by up to a third of the plot, so rows mix while the skyline stays at the back. The date
+    # decides how far, so the city is stable.
+    n = len(ranked)
+    ranked = sorted(enumerate(ranked), key=lambda r: r[0] / n + (0 if r[0] < 5 else 0.33 * (variant(r[1][0]) % 1000) / 1000))
+    ranked = [dc for _, dc in ranked]
+    return [(x, y, d, c) for (x, y), (d, c) in zip(spots, ranked)], side, side
+
+
+def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar"):
     width, height = 860, 520 if meters else 470
-    iso = Iso(46 if meters else 40)
-    first = days[0][0] - dt.timedelta(days=(days[0][0].weekday() + 1) % 7)  # Sunday of the first week
-    cells = [((d - first).days // 7, (d.weekday() + 1) % 7, d, c) for d, c in days]
-    weeks = max(c[0] for c in cells) + 1
+    skyline = layout == "skyline"
+    if skyline:
+        cells, weeks, rows = skyline_cells(days)
+        iso = Iso(min(46, 2 * 470 / (weeks + rows)))
+    else:
+        iso = Iso(46 if meters else 40)
+        first = days[0][0] - dt.timedelta(days=(days[0][0].weekday() + 1) % 7)  # Sunday of the first week
+        cells = [((d - first).days // 7, (d.weekday() + 1) % 7, d, c) for d, c in days]
+        weeks, rows = max(c[0] for c in cells) + 1, 7
     peak = max(c for _, c in days) or 1
     max_height = 165
 
@@ -275,7 +298,7 @@ def city(days, e, today, t, css, meters=False, power=0.8):
     g = t["ground"]
     thickness = 10
     P = iso.p
-    sx0, sy0, sx1, sy1 = -0.25, -0.25, weeks + 0.25, 7.25
+    sx0, sy0, sx1, sy1 = -0.25, -0.25, weeks + 0.25, rows + 0.25
     drawing.append(polygon([P(sx1, sy0), P(sx1, sy1), P(sx1, sy1, -thickness), P(sx1, sy0, -thickness)], g[2]))
     drawing.append(polygon([P(sx0, sy1), P(sx1, sy1), P(sx1, sy1, -thickness), P(sx0, sy1, -thickness)], g[1]))
     drawing.append(polygon([P(sx0, sy0), P(sx1, sy0), P(sx1, sy1), P(sx0, sy1)], g[0]))
@@ -307,7 +330,11 @@ def city(days, e, today, t, css, meters=False, power=0.8):
         level = min(3, int(4 * c / peak - 1e-9))
         if meters:
             m, _, how, _ = real[day]
-            h, base = max(9, 230 * (m / top) ** power), t["greens"][min(3, int(4 * (c / peak) ** 0.5))]
+            h, base = max(9, (200 if skyline else 230) * (m / top) ** power), t["greens"][min(3, int(4 * (c / peak) ** 0.5))]
+            if skyline and h > 40:  # a plaza under the big ones: the taller, the wider and higher its base
+                f = min(1.0, (h - 40) / 120)
+                r, z = 0.36 + 0.12 * f, 1 + 3 * f
+                drawing += prism(iso.p, gx + 0.5 - r, gy + 0.5 - r, gx + 0.5 + r, gy + 0.5 + r, 0, z, g[0] if f < 1 else mix(g[0], "#000000", 0.04), {"window_off": None}, 0)
             if how or m == 300:
                 parts, tip = landmarks.draw(real[day], iso.p, gx, gy, h, base, t) if how else tower(iso, gx, gy, h, t)
                 drawing += parts
@@ -333,23 +360,29 @@ def city(days, e, today, t, css, meters=False, power=0.8):
                 x, y = map(float, pair.split(","))
                 xs.append(x); ys.append(y)
     area_x0, area_x1, area_y0, area_y1 = 330, width - 30, 40, height - 30
-    dx = area_x0 + (area_x1 - area_x0 - (max(xs) - min(xs))) / 2 - min(xs)
-    dy = area_y0 + (area_y1 - area_y0 - (max(ys) - min(ys))) / 2 - min(ys)
+    side = 1 if skyline else -1  # skyline: the caption goes right of the tip, where the plot leaves room
+    if label and skyline:
+        ys.append(label[1] - 46)
+        xs.append(label[0] + side * 200)
+    scale = min(1.0, (area_x1 - area_x0) / (max(xs) - min(xs)), (area_y1 - area_y0) / (max(ys) - min(ys))) if skyline else 1.0
+    dx = area_x0 + (area_x1 - area_x0 - scale * (max(xs) - min(xs))) / 2 - scale * min(xs)
+    dy = area_y0 + (area_y1 - area_y0 - scale * (max(ys) - min(ys))) / 2 - scale * min(ys)
 
     n = len(days)
     s = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" '
          f'aria-label="My last {n} days on GitHub: {thousands(e["total"])} contributions, as a city">',
          f"<defs><style>{css}</style></defs>",
          f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="14" fill="{t["background"]}" stroke="{t["border"]}"/>',
-         f'<g transform="translate({dx:.1f},{dy:.1f})">', *drawing]
+         f'<g transform="translate({dx:.1f},{dy:.1f})' + (f' scale({scale:.3f})' if scale < 1 else "") + '">', *drawing]
     if label:
         ex, ey = label
-        s.append(line((ex, ey - 4), (ex - 26, ey - 26), t["muted"], 0.8))
-        s.append(f'<text x="{ex - 30:.1f}" y="{ey - 30:.1f}" text-anchor="end" font-family="Int" font-weight="600" '
-                 f'font-size="12" fill="{t["text"]}">{thousands(e["best"])} in a day · {short_date(e["best_date"])}</text>')
+        anchor, k = ("start", 1 / scale) if skyline else ("end", 1)  # the caption keeps its size when the city shrinks
+        s.append(line((ex, ey - 4), (ex + side * 26, ey - 26), t["muted"], 0.8 * k))
+        s.append(f'<text x="{ex + side * 30:.1f}" y="{ey - 30:.1f}" text-anchor="{anchor}" font-family="Int" font-weight="600" '
+                 f'font-size="{12 * k:g}" fill="{t["text"]}">{thousands(e["best"])} in a day · {short_date(e["best_date"])}</text>')
         if meters:
             m, name = real[e["best_date"]][:2]
-            s.append(f'<text x="{ex - 30:.1f}" y="{ey - 15:.1f}" text-anchor="end" font-family="Int" font-size="11" fill="{t["muted"]}">{name}, {m} m</text>')
+            s.append(f'<text x="{ex + side * 30:.1f}" y="{ey - 30 + 15 * k:.1f}" text-anchor="{anchor}" font-family="Int" font-size="{11 * k:g}" fill="{t["muted"]}">{name}, {m} m</text>')
     s.append("</g>")
 
     x = 40
@@ -375,6 +408,8 @@ def main():
     ap.add_argument("--out", default=".", help="folder for city-light.svg and city-dark.svg")
     ap.add_argument("--timezone", default="UTC", help='IANA time zone that decides what "today" is, e.g. America/Santiago')
     ap.add_argument("--meters", action="store_true", help="one contribution is one meter: each day is the real landmark closest to that height")
+    ap.add_argument("--layout", choices=("calendar", "skyline"), default="calendar",
+                    help="calendar: weeks by weekdays, like GitHub's (default); skyline: a square plot, tallest days at the back")
     ap.add_argument("--power", type=float, default=0.8, help=argparse.SUPPRESS)
     ap.add_argument("--data", help="draw from a JSON file of [date, count] pairs instead of calling GitHub (for tests)")
     ap.add_argument("--sheet", action="store_true", help="only draw every landmark side by side: landmarks-light.svg and landmarks-dark.svg")
@@ -406,7 +441,7 @@ def main():
     for name, theme in THEMES.items():
         path = os.path.join(a.out, f"city-{name}.svg")
         with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(city(days, e, today, theme, css, a.meters, a.power))
+            f.write(city(days, e, today, theme, css, a.meters, a.power, a.layout))
         print(f"{path}: {os.path.getsize(path) // 1024} KB")
     print(f"{len(days)} days, {e['total']} contributions, best streak {e['best_streak']}, "
           f"most in a day {e['best']} on {e['best_date']}")

@@ -20,6 +20,7 @@ Your GitHub contributions as an isometric 3D city. Every day is a building, as t
   </picture>
 </p>
 
+- **Skyline:** with `layout: skyline`, the days go on a square plot with the tallest at the back and the quiet ones in front, so every building shows. The default, `calendar`, lays them out like GitHub's calendar.
 - **Light and dark:** by day the city is plain; at night the windows light up. GitHub shows the one that matches each visitor's theme.
 - **Stable:** each building's shape comes from its date, so the city keeps its look and only grows.
 - **Private work counts:** the numbers include private contributions if your profile shows them. No repository name is ever read.
