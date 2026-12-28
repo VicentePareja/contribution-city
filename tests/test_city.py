@@ -1,5 +1,6 @@
 """Run with: python -m unittest discover tests"""
 import datetime as dt
+import hashlib
 import json
 import os
 import subprocess
@@ -164,6 +165,21 @@ class LandmarkTest(unittest.TestCase):
         e = city.summary(days)
         self.assertIn("cc-sheen", city.city(days, e, days[-1][0], city.THEMES["light"], "", meters=True))
         self.assertNotIn("cc-sheen", city.city(days, e, days[-1][0], city.THEMES["light"], ""))
+
+
+class UnchangedTest(unittest.TestCase):
+    """People use this action with @v1: without a new option, their city must not change by one byte. These are the
+    fingerprints of each layout as it was released (calendar in v1.0, folded and skyline in v1.3), without meters."""
+    RELEASED = {("calendar", "light"): "f928335416d45fee", ("calendar", "dark"): "4bd431b9815c6222",
+                ("folded", "light"): "85cb2b6d664d49e7", ("folded", "dark"): "abc49ecd102c7b89",
+                ("skyline", "light"): "84f88c04bfa4b1c0", ("skyline", "dark"): "598e7464fe81ab9a"}
+
+    def test_default_output_is_byte_identical(self):
+        days = sample()
+        e = city.summary(days)
+        for (layout, name), fingerprint in self.RELEASED.items():
+            svg = city.city(days, e, days[-1][0], city.THEMES[name], "", layout=layout)
+            self.assertEqual(hashlib.sha256(svg.encode()).hexdigest()[:16], fingerprint, f"{layout}, {name}")
 
 
 if __name__ == "__main__":
