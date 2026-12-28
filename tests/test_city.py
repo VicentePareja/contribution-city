@@ -113,5 +113,27 @@ class SkylineTest(unittest.TestCase):
         self.assertIn("120 in a day · Apr 1", svg)
 
 
+class FoldedTest(unittest.TestCase):
+    def test_a_calendar_in_bands(self):
+        days = sample()
+        cells, width, depth = city.folded_cells(days)
+        self.assertEqual(len({(x, y) for x, y, _, _ in cells}), len(days))
+        self.assertLess(max(width, depth) / min(width, depth), 2)      # square-ish, unlike the 7-row strip
+        by_day = {d: (x, y) for x, y, d, _ in cells}
+        for (d0, _), (d1, _) in zip(days, days[1:]):
+            (x0, y0), (x1, y1) = by_day[d0], by_day[d1]
+            if d1.weekday() != 6:                                      # inside a week: same column, next row
+                self.assertEqual((x1, y1), (x0, y0 + 1))
+
+    def test_renders_with_months(self):
+        with tempfile.TemporaryDirectory() as out:
+            subprocess.run([sys.executable, os.path.join(os.path.dirname(HERE), "city.py"), "--meters", "--layout", "folded",
+                            "--data", os.path.join(HERE, "sample.json"), "--out", out], check=True, capture_output=True)
+            with open(os.path.join(out, "city-dark.svg"), encoding="utf-8") as f:
+                svg = f.read()
+        self.assertIn("120 in a day · Apr 1", svg)
+        self.assertRegex(svg, r">(Jan|Feb|Mar|Apr)</text>")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -279,11 +279,25 @@ def skyline_cells(days):
     return [(x, y, d, c) for (x, y), (d, c) in zip(spots, ranked)], side, side
 
 
+def folded_cells(days, gap=1):
+    """GitHub's calendar, folded: weeks left to right and weekdays top to bottom, as on GitHub, but the weeks wrap into
+    bands like the lines of a page, with a street between bands. The number of bands makes the plot as square as it can be."""
+    first = days[0][0] - dt.timedelta(days=(days[0][0].weekday() + 1) % 7)  # Sunday of the first week
+    weeks = (days[-1][0] - first).days // 7 + 1
+    bands = min(range(1, 5), key=lambda b: abs(math.ceil(weeks / b) - (7 * b + gap * (b - 1))))
+    per = math.ceil(weeks / bands)
+    cells = []
+    for d, c in days:
+        w = (d - first).days // 7
+        cells.append((w % per, (w // per) * (7 + gap) + (d.weekday() + 1) % 7, d, c))
+    return cells, per, bands * 7 + gap * (bands - 1)
+
+
 def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar"):
     width, height = 860, 520 if meters else 470
-    skyline = layout == "skyline"
+    skyline = layout in ("skyline", "folded")  # both fit a square-ish plot in the card
     if skyline:
-        cells, weeks, rows = skyline_cells(days)
+        cells, weeks, rows = skyline_cells(days) if layout == "skyline" else folded_cells(days)
         iso = Iso(min(46, 2 * 470 / (weeks + rows)))
     else:
         iso = Iso(46 if meters else 40)
@@ -302,6 +316,27 @@ def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar"):
     drawing.append(polygon([P(sx1, sy0), P(sx1, sy1), P(sx1, sy1, -thickness), P(sx1, sy0, -thickness)], g[2]))
     drawing.append(polygon([P(sx0, sy1), P(sx1, sy1), P(sx1, sy1, -thickness), P(sx0, sy1, -thickness)], g[1]))
     drawing.append(polygon([P(sx0, sy0), P(sx1, sy0), P(sx1, sy1), P(sx0, sy1)], g[0]))
+    if layout == "folded":  # the street between bands of weeks, and the months along each band, as on GitHub
+        road = mix(g[0], "#ffffff", 0.1) if t["window_off"] else mix(g[0], "#000000", 0.2)
+        dash = mix(road, "#ffffff", 0.5)
+        bands = sorted({gy // 8 for _, gy, _, _ in cells})
+        for b in bands[1:]:
+            y = b * 8 - 1
+            drawing.append(polygon([P(sx0, y + 0.1), P(sx1, y + 0.1), P(sx1, y + 0.9), P(sx0, y + 0.9)], road))
+            for k in range(weeks):
+                drawing.append(line(P(k + 0.3, y + 0.5), P(k + 0.7, y + 0.5), dash, 1.2))
+        labels = []
+        seen = set()
+        for gx, gy, day, _ in sorted(cells, key=lambda k: k[2]):
+            key = (gy // 8, day.month)
+            if day.day <= 7 and key not in seen and (gy % 8) == 0:
+                seen.add(key)
+                # The back band has its months behind it; the front one, in front of it, where buildings do not hide them.
+                front = gy // 8 == bands[-1] and len(bands) > 1
+                labels.append((gx, gy + 7.9 if front else gy - 0.45, MONTHS[day.month - 1]))
+        month_labels = labels
+    else:
+        month_labels = []
     # Days without contributions: alone they are parks; touching another empty day, they are water.
     empty = {(gx, gy) for gx, gy, _, c in cells if not c}
 
@@ -364,7 +399,8 @@ def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar"):
     if label and skyline:
         ys.append(label[1] - 46)
         xs.append(label[0] + side * 200)
-    scale = min(1.0, (area_x1 - area_x0) / (max(xs) - min(xs)), (area_y1 - area_y0) / (max(ys) - min(ys))) if skyline else 1.0
+    grow = 1.35 if layout == "folded" else 1.0  # the folded plot is small: it may grow to fill the card
+    scale = min(grow, (area_x1 - area_x0) / (max(xs) - min(xs)), (area_y1 - area_y0) / (max(ys) - min(ys))) if skyline else 1.0
     dx = area_x0 + (area_x1 - area_x0 - scale * (max(xs) - min(xs))) / 2 - scale * min(xs)
     dy = area_y0 + (area_y1 - area_y0 - scale * (max(ys) - min(ys))) / 2 - scale * min(ys)
 
@@ -373,7 +409,11 @@ def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar"):
          f'aria-label="My last {n} days on GitHub: {thousands(e["total"])} contributions, as a city">',
          f"<defs><style>{css}</style></defs>",
          f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="14" fill="{t["background"]}" stroke="{t["border"]}"/>',
-         f'<g transform="translate({dx:.1f},{dy:.1f})' + (f' scale({scale:.3f})' if scale < 1 else "") + '">', *drawing]
+         f'<g transform="translate({dx:.1f},{dy:.1f})' + (f' scale({scale:.3f})' if scale != 1 else "") + '">', *drawing]
+    for gx, gy, name in month_labels:  # on the ground, beside the band, at its first week
+        X, Y = iso.p(gx + 0.2, gy)
+        s.append(f'<text x="{X:.1f}" y="{Y:.1f}" font-family="Int" font-weight="600" font-size="{11 / scale:g}" fill="{t["muted"]}" '
+                 f'transform="rotate(26.57 {X:.1f} {Y:.1f})">{name}</text>')
     if label:
         ex, ey = label
         anchor, k = ("start", 1 / scale) if skyline else ("end", 1)  # the caption keeps its size when the city shrinks
@@ -408,8 +448,8 @@ def main():
     ap.add_argument("--out", default=".", help="folder for city-light.svg and city-dark.svg")
     ap.add_argument("--timezone", default="UTC", help='IANA time zone that decides what "today" is, e.g. America/Santiago')
     ap.add_argument("--meters", action="store_true", help="one contribution is one meter: each day is the real landmark closest to that height")
-    ap.add_argument("--layout", choices=("calendar", "skyline"), default="calendar",
-                    help="calendar: weeks by weekdays, like GitHub's (default); skyline: a square plot, tallest days at the back")
+    ap.add_argument("--layout", choices=("calendar", "folded", "skyline"), default="calendar",
+                    help="calendar: weeks by weekdays, like GitHub's (default); folded: the same calendar wrapped into bands, so the plot is square; skyline: a square plot, tallest days at the back")
     ap.add_argument("--power", type=float, default=0.8, help=argparse.SUPPRESS)
     ap.add_argument("--data", help="draw from a JSON file of [date, count] pairs instead of calling GitHub (for tests)")
     ap.add_argument("--sheet", action="store_true", help="only draw every landmark side by side: landmarks-light.svg and landmarks-dark.svg")

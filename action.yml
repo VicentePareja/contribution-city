@@ -21,7 +21,7 @@ inputs:
     description: "true to draw real landmarks: one contribution is one meter, and each day is the landmark closest to that height."
     default: "false"
   layout:
-    description: "calendar: weeks by weekdays, like GitHub's. skyline: a square plot with the tallest days at the back, so every building shows."
+    description: "calendar: weeks by weekdays, like GitHub's. folded: the same calendar wrapped into bands, with the months, so the plot is square. skyline: a square plot with the tallest days at the back."
     default: "calendar"
   timezone:
     description: IANA time zone that decides what "today" is, e.g. America/Santiago.
