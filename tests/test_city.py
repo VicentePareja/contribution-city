@@ -135,5 +135,17 @@ class FoldedTest(unittest.TestCase):
         self.assertRegex(svg, r">(Jan|Feb|Mar|Apr)</text>")
 
 
+class MonoTest(unittest.TestCase):
+    def test_only_greens(self):
+        theme = dict(city.THEMES["light"], mono=True)
+        pen = landmarks.Pen(city.Iso(46).p, 0, 0, 100, theme["greens"][2], theme)
+        for color in ("#d1492e", "#bf8700", "#ffffff", "#24292f", "#f6f8fa"):
+            r, g, b = (int(pen.green(color)[i:i + 2], 16) for i in (1, 3, 5))
+            self.assertGreater(g, max(r, b), color)
+        self.assertGreater(sum(int(pen.green("#ffffff")[i:i + 2], 16) for i in (1, 3, 5)),
+                           sum(int(pen.green("#24292f")[i:i + 2], 16) for i in (1, 3, 5)))   # light stays light
+        self.assertEqual(pen.green("#2ea043"), "#2ea043")                                      # greens stay
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,12 +22,23 @@ class Pen:
         self.dark, self.light = mix(base, "#000000", 0.45), mix(base, "#ffffff", 0.45)
         self.gold = "#e3b341" if self.night else "#bf8700"
 
+    def green(self, c):
+        """With the theme's `mono`, everything stays in the calendar's green: a colour that is not green becomes the day's
+        green, as light or as dark as it was (white marble is pale green, a red bridge a deep one)."""
+        if not self.t.get("mono") or not c.startswith("#") or len(c) != 7:
+            return c
+        r, g, b = (int(c[i:i + 2], 16) for i in (1, 3, 5))
+        if g - max(r, b) > 10:
+            return c
+        lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
+        return mix(self.base, "#ffffff", min(0.8, (lum - 0.5) * 1.5)) if lum >= 0.5 else mix(self.base, "#000000", min(0.6, (0.5 - lum) * 1.5))
+
     def at(self, x, y, z):
         return self.P(self.cx + x * self.k, self.cy + y * self.k, self.h * z)
 
     def shape(self, points, fill, opacity=None):
         extra = f' fill-opacity="{opacity}"' if opacity else ""
-        self.s.append(f'<polygon points="{" ".join(f"{x:.1f},{y:.1f}" for x, y in points)}" fill="{fill}"{extra}/>')
+        self.s.append(f'<polygon points="{" ".join(f"{x:.1f},{y:.1f}" for x, y in points)}" fill="{self.green(fill)}"{extra}/>')
 
     def box(self, a0, a1, z0, z1, color=None, b0=None, b1=None, x=0, y=0, roof=True):
         """A box that tapers from half-width a0 to a1 (b0 to b1 the other way), with its two visible faces and its roof."""
@@ -55,7 +66,7 @@ class Pen:
 
     def mast(self, z0, z1, width=1.2, color=None, x=0, y=0, x1=None, y1=None):
         (ax, ay), (bx, by) = self.at(x, y, z0), self.at(x if x1 is None else x1, y if y1 is None else y1, z1)
-        self.s.append(f'<line x1="{ax:.1f}" y1="{ay:.1f}" x2="{bx:.1f}" y2="{by:.1f}" stroke="{color or self.light}" stroke-width="{width}" stroke-linecap="round"/>')
+        self.s.append(f'<line x1="{ax:.1f}" y1="{ay:.1f}" x2="{bx:.1f}" y2="{by:.1f}" stroke="{self.green(color or self.light)}" stroke-width="{width}" stroke-linecap="round"/>')
 
     def on(self, face, r, points, color, opacity=None):
         """A drawing on a face at half-width r: points are (along the face, height)."""

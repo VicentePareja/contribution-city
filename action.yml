@@ -23,6 +23,9 @@ inputs:
   layout:
     description: "calendar: weeks by weekdays, like GitHub's. folded: the same calendar wrapped into bands, with the months, so the plot is square. skyline: a square plot with the tallest days at the back."
     default: "calendar"
+  mono:
+    description: "true to draw every landmark in the calendar's greens, as light or dark as its real colours."
+    default: "false"
   timezone:
     description: IANA time zone that decides what "today" is, e.g. America/Santiago.
     default: UTC
@@ -30,7 +33,7 @@ runs:
   using: composite
   steps:
     - shell: bash
-      run: python3 "$GITHUB_ACTION_PATH/city.py" --user "$CITY_USER" --days "$CITY_DAYS" --out "$CITY_OUT" --timezone "$CITY_TZ" --layout "$CITY_LAYOUT" $([ "$CITY_METERS" = true ] && echo --meters)
+      run: python3 "$GITHUB_ACTION_PATH/city.py" --user "$CITY_USER" --days "$CITY_DAYS" --out "$CITY_OUT" --timezone "$CITY_TZ" --layout "$CITY_LAYOUT" $([ "$CITY_METERS" = true ] && echo --meters) $([ "$CITY_MONO" = true ] && echo --mono)
       env:
         GITHUB_TOKEN: ${{ inputs.token }}
         CITY_USER: ${{ inputs.user }}
@@ -39,3 +42,4 @@ runs:
         CITY_TZ: ${{ inputs.timezone }}
         CITY_METERS: ${{ inputs.meters }}
         CITY_LAYOUT: ${{ inputs.layout }}
+        CITY_MONO: ${{ inputs.mono }}

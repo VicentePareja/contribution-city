@@ -293,7 +293,9 @@ def folded_cells(days, gap=1):
     return cells, per, bands * 7 + gap * (bands - 1)
 
 
-def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar"):
+def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar", mono=False):
+    if mono:
+        t = dict(t, mono=True)
     width, height = 860, 520 if meters else 470
     skyline = layout in ("skyline", "folded")  # both fit a square-ish plot in the card
     if skyline:
@@ -450,6 +452,7 @@ def main():
     ap.add_argument("--meters", action="store_true", help="one contribution is one meter: each day is the real landmark closest to that height")
     ap.add_argument("--layout", choices=("calendar", "folded", "skyline"), default="calendar",
                     help="calendar: weeks by weekdays, like GitHub's (default); folded: the same calendar wrapped into bands, so the plot is square; skyline: a square plot, tallest days at the back")
+    ap.add_argument("--mono", action="store_true", help="every landmark in the calendar's greens, as light or dark as its real colours")
     ap.add_argument("--power", type=float, default=0.8, help=argparse.SUPPRESS)
     ap.add_argument("--data", help="draw from a JSON file of [date, count] pairs instead of calling GitHub (for tests)")
     ap.add_argument("--sheet", action="store_true", help="only draw every landmark side by side: landmarks-light.svg and landmarks-dark.svg")
@@ -481,7 +484,7 @@ def main():
     for name, theme in THEMES.items():
         path = os.path.join(a.out, f"city-{name}.svg")
         with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(city(days, e, today, theme, css, a.meters, a.power, a.layout))
+            f.write(city(days, e, today, theme, css, a.meters, a.power, a.layout, a.mono))
         print(f"{path}: {os.path.getsize(path) // 1024} KB")
     print(f"{len(days)} days, {e['total']} contributions, best streak {e['best_streak']}, "
           f"most in a day {e['best']} on {e['best_date']}")
