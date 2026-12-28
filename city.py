@@ -390,8 +390,8 @@ def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar", mon
                 f = min(1.0, (h - 40) / 120)
                 r, z = 0.36 + 0.12 * f, 1 + 3 * f
                 drawing += prism(iso.p, gx + 0.5 - r, gy + 0.5 - r, gx + 0.5 + r, gy + 0.5 + r, 0, z, g[0] if f < 1 else mix(g[0], "#000000", 0.04), {"window_off": None}, 0)
-            if how or m == 300:
-                parts, tip = landmarks.draw(real[day], iso.p, gx, gy, h, base, t) if how else tower(iso, gx, gy, h, t)
+            if how:
+                parts, tip = landmarks.draw(real[day], iso.p, gx, gy, h, base, t)
                 drawing += parts
             else:
                 drawing += house(iso, gx, gy, h, base, t, variant(day), detail=True)
@@ -427,7 +427,7 @@ def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar", mon
     n = len(days)
     s = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" '
          f'aria-label="My last {n} days on GitHub: {thousands(e["total"])} contributions, as a city">',
-         f"<defs><style>{css}</style></defs>",
+         f"<defs><style>{css}</style>{landmarks.defs(t) if meters else ''}</defs>",
          f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="14" fill="{t["background"]}" stroke="{t["border"]}"/>',
          f'<g transform="translate({dx:.1f},{dy:.1f})' + (f' scale({scale:.3f})' if scale != 1 else "") + '">', *drawing]
     for gx, gy, name in month_labels:  # on the ground, beside the band, at its first week

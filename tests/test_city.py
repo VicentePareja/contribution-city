@@ -147,5 +147,24 @@ class MonoTest(unittest.TestCase):
         self.assertEqual(pen.green("#2ea043"), "#2ea043")                                      # greens stay
 
 
+class LandmarkTest(unittest.TestCase):
+    def test_every_landmark_draws(self):
+        """Each landmark, the Gran Torre Costanera included, has its own drawing that ends at its tip; only a house is the city's."""
+        self.assertEqual([m[1] for m in landmarks.LANDMARKS if not m[2]], ["a house"])
+        for name in ("light", "dark"):
+            t = city.THEMES[name]
+            for m in landmarks.LANDMARKS:
+                if m[2]:
+                    parts, tip = landmarks.draw(m, city.Iso(46).p, 3, 3, 150, t["greens"][2], t)
+                    self.assertTrue(parts, m[1])
+                    self.assertLess(tip[1], city.Iso(46).p(3.5, 3.5)[1], m[1])
+
+    def test_sheen_only_in_meters(self):
+        days = sample()
+        e = city.summary(days)
+        self.assertIn("cc-sheen", city.city(days, e, days[-1][0], city.THEMES["light"], "", meters=True))
+        self.assertNotIn("cc-sheen", city.city(days, e, days[-1][0], city.THEMES["light"], ""))
+
+
 if __name__ == "__main__":
     unittest.main()

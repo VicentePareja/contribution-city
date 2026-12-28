@@ -40,6 +40,11 @@ class Pen:
         extra = f' fill-opacity="{opacity}"' if opacity else ""
         self.s.append(f'<polygon points="{" ".join(f"{x:.1f},{y:.1f}" for x, y in points)}" fill="{self.green(fill)}"{extra}/>')
 
+    def sheen(self, points, tall):
+        """Tall glass and stone catch the sky: a light that fades down from the top of a face (`defs` holds the gradient)."""
+        if tall * self.h > 30:
+            self.s.append(f'<polygon points="{" ".join(f"{x:.1f},{y:.1f}" for x, y in points)}" fill="url(#cc-sheen)"/>')
+
     def line(self, a, b, color, width=0.6, opacity=None):
         """A straight stroke between two points already on screen."""
         extra = f' stroke-opacity="{opacity}"' if opacity else ""
@@ -58,6 +63,7 @@ class Pen:
         b0, b1 = a0 if b0 is None else b0, a1 if b1 is None else b1
         A = lambda dx, dy, z: self.at(x + dx, y + dy, z)      # noqa: E731
         self.shape([A(a0, -b0, z0), A(a0, b0, z0), A(a1, b1, z1), A(a1, -b1, z1)], c)
+        self.sheen([A(a0, -b0, z0), A(a0, b0, z0), A(a1, b1, z1), A(a1, -b1, z1)], z1 - z0)
         self.shape([A(-a0, b0, z0), A(a0, b0, z0), A(a1, b1, z1), A(-a1, b1, z1)], mix(c, "#000000", 0.25))
         if edge and (z1 - z0) * self.h > 4:
             self.line(A(a0, b0, z0), A(a1, b1, z1), mix(c, "#ffffff", 0.35), 0.5, 0.8)
@@ -78,6 +84,7 @@ class Pen:
             return [self.around(cx, r, z, a + (b - a) * i / n, y) for i in range(n + 1)]
         half = math.pi / 2
         self.shape(ring(x, r0, z0, 0, half) + ring(x1, r1, z1, half, 0), c)
+        self.sheen(ring(x, r0, z0, 0, half) + ring(x1, r1, z1, half, 0), z1 - z0)
         self.shape(ring(x, r0, z0, half, math.pi) + ring(x1, r1, z1, math.pi, half), mix(c, "#000000", 0.25))
         if roof and r1 > 0.01:
             self.shape(ring(x1, r1, z1, 0, 2 * math.pi) + ring(x1, r1, z1, math.pi, 2 * math.pi), mix(c, "#ffffff", 0.22))
@@ -664,18 +671,111 @@ def burj(p):
     p.mast(0.85, 1, 1.8)
 
 
-# (meters, name, drawing, its width over its height). `None` is drawn by the city itself: a house, or the Gran Torre Costanera.
+def costanera(p):
+    """The Gran Torre Costanera, Santiago: on the Costanera Center mall, a glass tower with rounded corners, straight up to
+    about half its height and then curving inwards; a light stripe down each facade; and at the top the glass goes on above
+    the roof as an open crown, where its frame shows."""
+    roof_z, base_z = 0.9, 0.04
+
+    def a(z):
+        f = max(0.0, (z - 0.45) / (roof_z - 0.45))
+        return 0.28 - 0.085 * f ** 1.6
+
+    def faces(z):
+        """The faces we see, as (x, y) pairs from left to right: the right face, the rounded corner in two strips, the left face."""
+        r = a(z)
+        c = r * 0.3
+        mid = (r - c * 0.3, r - c * 0.3)
+        return [((r, -r + c), (r, r - c)), ((r, r - c), mid), (mid, (r - c, r)), ((r - c, r), (-r + c, r))]
+    colors = (p.base, mix(p.base, "#000000", 0.07), mix(p.base, "#000000", 0.16), mix(p.base, "#000000", 0.25))
+    mullion = mix(p.base, "#ffffff", 0.35)
+    # The mall: two low floors, with a band of glass.
+    p.box(0.47, 0.46, 0, 0.022, mix(p.base, "#ffffff", 0.25), 0.47, 0.46)
+    p.on("right", 0.471, rect(-0.44, 0.44, 0.006, 0.016), p.t["window"] if p.night else p.dark, 0.7)
+    p.on("left", 0.471, rect(-0.44, 0.44, 0.006, 0.016), p.t["window"] if p.night else p.dark, 0.5)
+    p.box(0.4, 0.4, 0.022, base_z, mix(p.base, "#ffffff", 0.35), 0.4, 0.4)
+    n = 22
+    zs = [base_z + (roof_z - base_z) * i / n for i in range(n + 1)]
+    for k, color in enumerate(colors):                                               # each face in one piece, so no seams show
+        p.shape([p.at(*faces(z)[k][0], z) for z in zs] + [p.at(*faces(z)[k][1], z) for z in reversed(zs)], color)
+        if k < 2:
+            p.sheen([p.at(*faces(z)[k][0], z) for z in zs] + [p.at(*faces(z)[k][1], z) for z in reversed(zs)], roof_z - base_z)
+    if p.night:
+        for z0, z1 in zip(zs, zs[1:]):
+            for k in (0, 3):
+                (xa, ya), (xb, yb) = faces(z0)[k]
+                for j in range(6):
+                    if (int(z0 * 997) * 7 + j * 5 + k) % 3:
+                        continue
+                    u0, u1 = (j + 0.2) / 6, (j + 0.8) / 6
+                    q = [(xa + (xb - xa) * u, ya + (yb - ya) * u) for u in (u0, u1)]
+                    zz0, zz1 = z0 + (z1 - z0) * 0.25, z0 + (z1 - z0) * 0.7
+                    p.shape([p.at(*q[0], zz0), p.at(*q[1], zz0), p.at(*q[1], zz1), p.at(*q[0], zz1)], p.t["window"], 0.7 if k == 0 else 0.45)
+
+    def up(k, u, z0=base_z, z1=roof_z, steps=12):
+        """A line up the tower at fraction u along face k, following its curve."""
+        pts = []
+        for i in range(steps + 1):
+            z = z0 + (z1 - z0) * i / steps
+            (xa, ya), (xb, yb) = faces(z)[k][0], faces(z)[k][-1]
+            pts.append((xa + (xb - xa) * u, ya + (yb - ya) * u, z))
+        return pts
+    for k, op in ((0, 0.45), (3, 0.3)):                                              # mullions, and the light stripe down the middle
+        for j in range(1, 8):
+            if j != 4:
+                p.curve(up(k, j / 8), mullion, 0.4, op)
+        p.curve(up(k, 0.5), mix(p.base, "#ffffff", 0.55), 2.2, 0.85 if k == 0 else 0.6)
+    p.curve(up(1, 1.0), mix(p.base, "#ffffff", 0.5), 0.8, 0.8)                       # the rounded corner catches the light
+    for z in zs[2::3]:                                                               # every few floors, a faint line
+        for k in (0, 3):
+            (xa, ya), (xb, yb) = faces(z)[k]
+            p.line(p.at(xa, ya, z), p.at(xb, yb, z), mullion, 0.4, 0.3)
+    # The roof, and the crown: the inside of the back facades, seen through the open glass in front.
+    r = a(roof_z)
+    c = r * 0.3
+    plan = [(r, -r + c), (r, r - c), (r - c, r), (-r + c, r), (-r, r - c), (-r, -r + c), (-r + c, -r), (r - c, -r)]
+    p.shape([p.at(x, y, roof_z) for x, y in plan], mix(p.base, "#000000", 0.35))
+    p.box(0.08, 0.08, roof_z, roof_z + 0.025, mix(p.base, "#000000", 0.2))          # the machine room
+    rt = a(1)
+    ct = rt * 0.3
+    top = [(rt, -rt + ct), (rt, rt - ct), (rt - ct, rt), (-rt + ct, rt), (-rt, rt - ct), (-rt, -rt + ct), (-rt + ct, -rt), (rt - ct, -rt)]
+    for i in (3, 4, 5, 6, 7):                                                        # the back of the crown, from inside
+        (xa, ya), (xb, yb) = plan[i], plan[(i + 1) % 8]
+        (xc, yc), (xd, yd) = top[i], top[(i + 1) % 8]
+        p.shape([p.at(xa, ya, roof_z), p.at(xb, yb, roof_z), p.at(xd, yd, 1), p.at(xc, yc, 1)], mix(p.base, "#ffffff", 0.15), 0.6)
+        for j in range(1, 4):
+            u = j / 4
+            p.line(p.at(xa + (xb - xa) * u, ya + (yb - ya) * u, roof_z), p.at(xc + (xd - xc) * u, yc + (yd - yc) * u, 1), p.base, 0.5, 0.6)
+    for i in (0, 1, 2):                                                              # the front of the crown: glass you can see through
+        (xa, ya), (xb, yb) = plan[i], plan[i + 1]
+        (xc, yc), (xd, yd) = top[i], top[i + 1]
+        p.shape([p.at(xa, ya, roof_z), p.at(xb, yb, roof_z), p.at(xd, yd, 1), p.at(xc, yc, 1)], (colors[0], colors[1], colors[3])[i], 0.25)
+        for j in range(0, 7):
+            u = j / 6
+            p.line(p.at(xa + (xb - xa) * u, ya + (yb - ya) * u, roof_z), p.at(xc + (xd - xc) * u, yc + (yd - yc) * u, 1), mullion, 0.5, 0.8)
+    p.curve([(x, y, 1) for x, y in top + top[:1]], mix(p.base, "#ffffff", 0.5), 0.8)
+    p.curve([(x, y, roof_z) for x, y in plan[:4]], mix(p.base, "#ffffff", 0.4), 0.7)
+
+
+# (meters, name, drawing, its width over its height). `None` is drawn by the city itself: a house.
 LANDMARKS = [
     (6, "a house", None, 1), (10, "a moai", moai, 0.6), (20, "the Great Sphinx", sphinx, 2.4), (30, "El Castillo, Chichen Itza", castillo, 1.8), (35, "an araucaria", araucaria, 0.5),
     (38, "Christ the Redeemer", christ, 0.74), (50, "the Arc de Triomphe", arch, 0.9), (56, "the Leaning Tower of Pisa", pisa, 0.29), (64, "the Cape Hatteras Lighthouse", lighthouse, 0.2),
     (67, "the Sydney Opera House", opera_house, 1.8), (73, "the Taj Mahal", taj_mahal, 1.3), (93, "the Statue of Liberty", liberty, 0.5), (96, "Big Ben", big_ben, 0.16), (111, "a Saturn V", saturn_v, 0.12),
     (116, "Hyperion, the tallest tree", redwood, 0.2), (127, "Torre Entel", entel, 0.2), (135, "the London Eye", london_eye, 0.9), (139, "the Great Pyramid", pyramid, 1.66), (169, "the Washington Monument", obelisk, 0.1),
-    (184, "the Space Needle", space_needle, 0.23), (192, "the Gateway Arch", gateway, 1), (227, "a Golden Gate tower", golden_gate, 0.17), (300, "the Gran Torre Costanera", None, 0.16),
+    (184, "the Space Needle", space_needle, 0.23), (192, "the Gateway Arch", gateway, 1), (227, "a Golden Gate tower", golden_gate, 0.17), (300, "the Gran Torre Costanera", costanera, 0.16),
     (330, "the Eiffel Tower", eiffel, 0.38), (443, "the Empire State Building", empire_state, 0.29), (508, "Taipei 101", taipei, 0.13), (553, "the CN Tower", cn_tower, 0.12), (632, "the Shanghai Tower", shanghai, 0.13),
     (828, "the Burj Khalifa", burj, 0.17),
 ]
 WIDEST = {moai: 0.3, sphinx: 0.42, castillo: 0.46, araucaria: 0.34, christ: 0.4, arch: 0.43, pisa: 0.21, lighthouse: 0.17, opera_house: 0.46, taj_mahal: 0.47, liberty: 0.33, big_ben: 0.175, saturn_v: 0.13, redwood: 0.19,
-          entel: 0.3, london_eye: 0.46, pyramid: 0.47, obelisk: 0.1, space_needle: 0.27, gateway: 0.48, golden_gate: 0.36, eiffel: 0.45, empire_state: 0.36, taipei: 0.3, cn_tower: 0.19, shanghai: 0.28, burj: 0.45}
+          entel: 0.3, london_eye: 0.46, pyramid: 0.47, obelisk: 0.1, space_needle: 0.27, gateway: 0.48, golden_gate: 0.36, eiffel: 0.45, empire_state: 0.36, taipei: 0.3, cn_tower: 0.19, shanghai: 0.28, burj: 0.45, costanera: 0.28}
+
+
+def defs(t):
+    """What the drawings refer to, for the SVG's <defs>: the sheen on tall faces, softer at night."""
+    color, opacity = ("#aff5b4", ".16") if t["window_off"] else ("#dcf7e0", ".32")      # a green light, so the glass stays green
+    return (f'<linearGradient id="cc-sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{color}" stop-opacity="{opacity}"/>'
+            f'<stop offset=".6" stop-color="{color}" stop-opacity="0"/></linearGradient>')
 
 
 def draw(landmark, P, gx, gy, h, base, t):
@@ -702,7 +802,7 @@ def sheet(themes, theme, columns=7, cell=96):
         s.append(f'<text x="{x0:.0f}" y="{y0 + cell / 4 + 40:.0f}" text-anchor="middle" font-family="sans-serif" font-size="11" fill="{t["text"]}">{m[1]}</text>')
         s.append(f'<text x="{x0:.0f}" y="{y0 + cell / 4 + 56:.0f}" text-anchor="middle" font-family="sans-serif" font-size="11" fill="{t["muted"]}">{m[0]} m</text>')
     W, H = columns * w, math.ceil(len(drawn) / columns) * h + 10
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}"><rect width="{W}" height="{H}" rx="14" fill="{t["background"]}"/>' + "\n".join(s) + "</svg>\n"
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}"><rect width="{W}" height="{H}" rx="14" fill="{t["background"]}"/><defs>{defs(t)}</defs>' + "\n".join(s) + "</svg>\n"
 
 
 def nearest(count, seed=0):
