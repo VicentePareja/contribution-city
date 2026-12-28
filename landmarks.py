@@ -6,6 +6,30 @@ as a chart: twice as tall in the picture means a taller thing in the world.
 """
 import math
 
+# Where a shadow falls: the shadow of something one cell tall lands this far from its foot, in cells. The sun is to the
+# right (the right faces are lit) and behind us on the left (the left faces are in shade), so shadows fall to the left.
+SUN = (-0.27, 0.54)
+
+
+def hull(points):
+    """The convex hull of points on screen, counter-clockwise: the shadow of a solid is the hull of its points' shadows."""
+    pts = sorted(set((round(x, 1), round(y, 1)) for x, y in points))
+    if len(pts) < 3:
+        return pts
+
+    def half(seq):
+        out = []
+        for q in seq:
+            while len(out) >= 2 and (out[-1][0] - out[-2][0]) * (q[1] - out[-2][1]) - (out[-1][1] - out[-2][1]) * (q[0] - out[-2][0]) <= 0:
+                out.pop()
+            out.append(q)
+        return out[:-1]
+    return half(pts) + half(pts[::-1])
+
+
+def shadow_polygon(points):
+    return f'<polygon points="{" ".join(f"{x:.1f},{y:.1f}" for x, y in hull(points))}"/>'
+
 
 def mix(color, other, t):
     a = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
@@ -16,13 +40,24 @@ def mix(color, other, t):
 class Pen:
     """Draws one landmark inside its cell. Heights go from 0 (ground) to 1 (tip); widths are in cells from its centre."""
 
-    def __init__(self, P, gx, gy, h, base, t, k=1):
+    def __init__(self, P, gx, gy, h, base, t, k=1, fog=0.0, shadows=None):
         self.P, self.cx, self.cy, self.h, self.base, self.t, self.k, self.s = P, gx + 0.5, gy + 0.5, h, base, t, k, []
+        self.fog, self.shadows = fog, shadows      # how far back it is, and where its shadows go (None: no shadows)
+        self.cell = cell = abs(P(1, 0)[0] - P(0, 0)[0]) * 2
+        self.sx, self.sy = SUN[0] / cell, SUN[1] / cell
         self.night = bool(t["window_off"])
         self.dark, self.light = mix(base, "#000000", 0.45), mix(base, "#ffffff", 0.45)
         self.gold = "#e3b341" if self.night else "#bf8700"
 
     def green(self, c):
+        """The colour as drawn: in the calendar's greens with `mono`, and a little faded into the background when far back,
+        as the air does with a real city."""
+        c = self.mono(c)
+        if self.fog and c.startswith("#") and len(c) == 7:
+            return mix(c, self.t["background"], self.fog)
+        return c
+
+    def mono(self, c):
         """With the theme's `mono`, everything stays in the calendar's green: a colour that is not green becomes the day's
         green, as light or as dark as it was (white marble is pale green, a red bridge a deep one)."""
         if not self.t.get("mono") or not c.startswith("#") or len(c) != 7:
@@ -35,6 +70,22 @@ class Pen:
 
     def at(self, x, y, z):
         return self.P(self.cx + x * self.k, self.cy + y * self.k, self.h * z)
+
+    def ground(self, x, y, z):
+        """Where the shadow of a point falls on the ground."""
+        zz = self.h * z
+        return self.P(self.cx + x * self.k + self.sx * zz, self.cy + y * self.k + self.sy * zz, 0)
+
+    def cast(self, points):
+        """The shadow of a solid, from its points (x, y, z)."""
+        if self.shadows is not None:
+            self.shadows.append(shadow_polygon([self.ground(*q) for q in points]))
+
+    def cast_line(self, points, width):
+        """The shadow of a thin thing: a mast, a cable, a branch."""
+        if self.shadows is not None:
+            pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in (self.ground(*q) for q in points))
+            self.shadows.append(f'<polyline points="{pts}" fill="none" stroke="#000000" stroke-width="{width}" stroke-linecap="round"/>')
 
     def shape(self, points, fill, opacity=None):
         extra = f' fill-opacity="{opacity}"' if opacity else ""
@@ -50,8 +101,10 @@ class Pen:
         extra = f' stroke-opacity="{opacity}"' if opacity else ""
         self.s.append(f'<line x1="{a[0]:.1f}" y1="{a[1]:.1f}" x2="{b[0]:.1f}" y2="{b[1]:.1f}" stroke="{self.green(color)}" stroke-width="{width}" stroke-linecap="round"{extra}/>')
 
-    def curve(self, points, color, width=0.8, opacity=None):
-        """A stroke through points (x, y, z): cables, branches, ribs."""
+    def curve(self, points, color, width=0.8, opacity=None, cast=False):
+        """A stroke through points (x, y, z): cables, branches, ribs. Only a free-standing one (`cast`) throws a shadow."""
+        if cast:
+            self.cast_line(points, width)
         extra = f' stroke-opacity="{opacity}"' if opacity else ""
         pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in (self.at(*q) for q in points))
         self.s.append(f'<polyline points="{pts}" fill="none" stroke="{self.green(color)}" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round"{extra}/>')
@@ -62,6 +115,8 @@ class Pen:
         c = color or self.base
         b0, b1 = a0 if b0 is None else b0, a1 if b1 is None else b1
         A = lambda dx, dy, z: self.at(x + dx, y + dy, z)      # noqa: E731
+        self.cast([(x + i * a0, y + j * b0, z0) for i, j in ((1, 1), (1, -1), (-1, 1), (-1, -1))]
+                  + [(x + i * a1, y + j * b1, z1) for i, j in ((1, 1), (1, -1), (-1, 1), (-1, -1))])
         self.shape([A(a0, -b0, z0), A(a0, b0, z0), A(a1, b1, z1), A(a1, -b1, z1)], c)
         self.sheen([A(a0, -b0, z0), A(a0, b0, z0), A(a1, b1, z1), A(a1, -b1, z1)], z1 - z0)
         self.shape([A(-a0, b0, z0), A(a0, b0, z0), A(a1, b1, z1), A(-a1, b1, z1)], mix(c, "#000000", 0.25))
@@ -76,13 +131,15 @@ class Pen:
         w = r * self.k * abs(self.P(1, 0)[0] - self.P(0, 1)[0]) * 0.7071
         return X + w * math.cos(a), Y + w / 2 * math.sin(a)
 
-    def cone(self, r0, r1, z0, z1, color=None, x=0, y=0, x1=None, roof=True):
+    def cone(self, r0, r1, z0, z1, color=None, x=0, y=0, x1=None, roof=True, cast=True):
         """A round section from radius r0 to r1: lit on the right, in shade on the left. `x1` leans it."""
         c, n, x1 = color or self.base, 6, x if x1 is None else x1
 
         def ring(cx, r, z, a, b):
             return [self.around(cx, r, z, a + (b - a) * i / n, y) for i in range(n + 1)]
         half = math.pi / 2
+        if cast:
+            self.cast([(cx + r * math.cos(a), y + r * math.sin(a), z) for cx, r, z in ((x, r0, z0), (x1, r1, z1)) for a in (i * math.pi / 4 for i in range(8))])
         self.shape(ring(x, r0, z0, 0, half) + ring(x1, r1, z1, half, 0), c)
         self.sheen(ring(x, r0, z0, 0, half) + ring(x1, r1, z1, half, 0), z1 - z0)
         self.shape(ring(x, r0, z0, half, math.pi) + ring(x1, r1, z1, math.pi, half), mix(c, "#000000", 0.25))
@@ -108,11 +165,16 @@ class Pen:
             self.shape([self.around(0, r(z), z, a) for a, z in pts], color)
 
     def blob(self, x, y, z, r, color, tall=0.06):
-        """A rounded clump, for leaves: a short widening cone under a short narrowing one."""
-        self.cone(r * 0.45, r, z - tall * 0.55, z, mix(color, "#000000", 0.18), x=x, y=y, roof=False)
-        self.cone(r, r * 0.35, z, z + tall * 0.45, color, x=x, y=y)
+        """A rounded clump, for leaves: a short widening cone under a short narrowing one. Its tree casts one shadow for all."""
+        self.cone(r * 0.45, r, z - tall * 0.55, z, mix(color, "#000000", 0.18), x=x, y=y, roof=False, cast=False)
+        self.cone(r, r * 0.35, z, z + tall * 0.45, color, x=x, y=y, cast=False)
+
+    def crown(self, clumps):
+        """The shadow of a tree's foliage: one soft shape under all its clumps, (x, y, z, r)."""
+        self.cast([(x + r * math.cos(a), y + r * math.sin(a), z) for x, y, z, r in clumps for a in (i * math.pi / 4 for i in range(8))])
 
     def mast(self, z0, z1, width=1.2, color=None, x=0, y=0, x1=None, y1=None):
+        self.cast_line([(x, y, z0), (x if x1 is None else x1, y if y1 is None else y1, z1)], width)
         (ax, ay), (bx, by) = self.at(x, y, z0), self.at(x if x1 is None else x1, y if y1 is None else y1, z1)
         self.s.append(f'<line x1="{ax:.1f}" y1="{ay:.1f}" x2="{bx:.1f}" y2="{by:.1f}" stroke="{self.green(color or self.light)}" stroke-width="{width}" stroke-linecap="round"/>')
 
@@ -211,8 +273,9 @@ def araucaria(p):
             tufts.append((r * math.cos(a), r * math.sin(a), z))
 
     def branch(x, y, z):
-        p.curve([(0, 0, z - 0.05), (x * 0.55, y * 0.55, z - 0.045), (x, y, z)], trunk, 1.1)
+        p.curve([(0, 0, z - 0.05), (x * 0.55, y * 0.55, z - 0.045), (x, y, z)], trunk, 1.1, cast=True)
         p.blob(x, y, z, 0.06, mix(leaf, "#ffffff", (z - 0.5) / 2.2), 0.045)
+    p.crown([(x, y, z, 0.07) for x, y, z in tufts])
     back = [b for b in tufts if b[0] + b[1] < 0]
     for b in sorted(back, key=lambda b: b[0] + b[1]):
         branch(*b)
@@ -300,6 +363,7 @@ def opera_house(p):
         for x, r, z in ((-0.42, 0.3, 0.66), (-0.24, 0.36, 1.0), (0.04, 0.3, 0.72)):
             back = [(x + r * (1 - math.cos(a * math.pi / 2 / n)), 0.18 + (z - 0.18) * math.sin(a * math.pi / 2 / n)) for a in range(n + 1)]
             front = [(x + r * (0.62 + 0.38 * (1 - a / n) ** 1.6), z - (z - 0.18) * a / n) for a in range(n + 1)]
+            p.cast([(u, y + 0.1 * (z - v) / z + d, v) for u, v in back + front for d in (-0.1, 0.1)])
             p.shape([p.at(u, y + 0.1 * (z - v) / z, v) for u, v in back + front], mix(white, "#000000", 0.1))
             for f in (0.35, 0.65):                                                   # the tiles' chevron ribs
                 pts = [back[round(f * n)], front[round((1 - f) * n * 0.6)]]
@@ -417,6 +481,7 @@ def redwood(p):
         z, a = 0.36 + i * 0.05, i * 2.4
         d, r = 0.07 * (1 - i / 16), 0.15 * (1 - i / 15) + 0.04
         clumps.append((d * math.cos(a), d * math.sin(a), z, r))
+    p.crown(clumps)
     back = [c for c in clumps if c[0] + c[1] < 0]
     for x, y, z, r in back:
         p.blob(x, y, z, r, mix(leaf, "#000000", 0.12), 0.08)
@@ -447,6 +512,7 @@ def entel(p):
 def london_eye(p):
     n = 32
     wheel = lambda r, i: p.at(0.46 * r * math.cos(2 * math.pi * i / n), -0.46 * r * math.cos(2 * math.pi * i / n), 0.54 + 0.46 * r * math.sin(2 * math.pi * i / n))      # noqa: E731
+    p.cast_line([(0.46 * math.cos(2 * math.pi * i / n), -0.46 * math.cos(2 * math.pi * i / n), 0.54 + 0.46 * math.sin(2 * math.pi * i / n)) for i in range(n + 1)], 1.6)
     for x, y in ((-0.2, -0.05), (-0.05, -0.2)):                                       # the back stays
         p.mast(0, 0.54, 0.6, p.dark, x=x, y=y, x1=0, y1=0)
     for i in range(0, n // 2):
@@ -468,6 +534,7 @@ def london_eye(p):
 
 
 def pyramid(p):
+    p.cast([(i * 0.47, j * 0.47, 0) for i, j in ((1, 1), (1, -1), (-1, 1), (-1, -1))] + [(0, 0, 1)])
     p.shape([p.at(0.47, -0.47, 0), p.at(0.47, 0.47, 0), p.at(0, 0, 1)], p.base)
     p.shape([p.at(-0.47, 0.47, 0), p.at(0.47, 0.47, 0), p.at(0, 0, 1)], mix(p.base, "#000000", 0.28))
     for k in range(1, 12):                                                           # its courses of stone
@@ -519,6 +586,7 @@ def gateway(p):
     """A steel arch with a triangular section: a lit face and a shaded one, narrowing towards the top."""
     n, half = 26, 0.48
     curve = [(-half + 2 * half * i / n, 1 - (math.cosh(3 * (2 * i / n - 1)) - 1) / (math.cosh(3) - 1)) for i in range(n + 1)]
+    p.cast_line([(u * 0.64, -u * 0.64, z * 0.965) for u, z in curve], 0.09 * p.k * p.cell)
     outer = [p.at(u * 0.7, -u * 0.7, z) for u, z in curve]
     mid = [p.at(u * 0.64, -u * 0.64, z * 0.965) for u, z in curve]
     inner = [p.at(u * 0.58, -u * 0.58, z * 0.93) for u, z in curve]
@@ -536,7 +604,7 @@ def golden_gate(p):
 
     def cables(y):
         for side in (-1, 1):
-            p.curve([(side * 0.5 * f, y, 0.97 - 0.62 * (1 - (1 - f) ** 2)) for f in (0, 0.25, 0.5, 0.75, 1)], cable, 1.1)
+            p.curve([(side * 0.5 * f, y, 0.97 - 0.62 * (1 - (1 - f) ** 2)) for f in (0, 0.25, 0.5, 0.75, 1)], cable, 1.1, cast=True)
             for f in (0.25, 0.5, 0.75):
                 p.mast(0.32, 0.97 - 0.62 * (1 - (1 - f) ** 2), 0.4, cable, x=side * 0.5 * f, y=y)
 
@@ -568,6 +636,8 @@ def eiffel(p):
             wa, wb = max(0.05, r(a) * 0.42), max(0.04, r(b) * 0.42)
             for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
                 qa, qb = r(a) - wa / 2, r(b) - wb / 2
+                p.cast([(sx * qa + i * wa / 2, sy * qa + j * wa / 2, a) for i, j in ((1, 1), (1, -1), (-1, 1), (-1, -1))]
+                       + [(sx * qb + i * wb / 2, sy * qb + j * wb / 2, b) for i, j in ((1, 1), (1, -1), (-1, 1), (-1, -1))])
                 P = lambda dx, dy, z, q: p.at(sx * q + dx, sy * q + dy, z)      # noqa: E731,B023
                 p.shape([P(wa / 2, -wa / 2, a, qa), P(wa / 2, wa / 2, a, qa), P(wb / 2, wb / 2, b, qb), P(wb / 2, -wb / 2, b, qb)], p.base)
                 p.shape([P(-wa / 2, wa / 2, a, qa), P(wa / 2, wa / 2, a, qa), P(wb / 2, wb / 2, b, qb), P(-wb / 2, wb / 2, b, qb)], mix(p.base, "#000000", 0.25))
@@ -696,6 +766,7 @@ def costanera(p):
     p.box(0.4, 0.4, 0.022, base_z, mix(p.base, "#ffffff", 0.35), 0.4, 0.4)
     n = 22
     zs = [base_z + (roof_z - base_z) * i / n for i in range(n + 1)]
+    p.cast([(i * a(z), j * a(z), z) for z in (base_z, 0.45, 0.7, 1) for i, j in ((1, 1), (1, -1), (-1, 1), (-1, -1))])
     for k, color in enumerate(colors):                                               # each face in one piece, so no seams show
         p.shape([p.at(*faces(z)[k][0], z) for z in zs] + [p.at(*faces(z)[k][1], z) for z in reversed(zs)], color)
         if k < 2:
@@ -778,12 +849,13 @@ def defs(t):
             f'<stop offset=".6" stop-color="{color}" stop-opacity="0"/></linearGradient>')
 
 
-def draw(landmark, P, gx, gy, h, base, t):
-    """The drawing of a landmark `h` pixels tall, and where its tip is. Small ones are drawn narrower, to keep their proportions."""
+def draw(landmark, P, gx, gy, h, base, t, fog=0.0, shadows=None):
+    """The drawing of a landmark `h` pixels tall, and where its tip is. Small ones are drawn narrower, to keep their proportions.
+    Its shadows, if a list is given, go there: they are drawn on the ground, under everything."""
     _, _, how, ratio = landmark
     cell = abs(P(1, 0)[0] - P(0, 0)[0]) * 2
     right = 1.22 * cell * WIDEST[how] / ratio      # the height, in pixels, at which its widths are right
-    pen = Pen(P, gx, gy, h, base, t, min(1, max(0.45, h / right)))
+    pen = Pen(P, gx, gy, h, base, t, min(1, max(0.45, h / right)), fog, shadows)
     how(pen)
     return pen.s, pen.at(0, 0, 1)
 
@@ -798,7 +870,10 @@ def sheet(themes, theme, columns=7, cell=96):
         def P(x, y, z=0, x0=x0, y0=y0):
             return x0 + (x - y) * cell / 2, y0 + (x + y) * cell / 4 - z
         s.append('<polygon points="%s" fill="%s"/>' % (" ".join(f"{a:.1f},{b:.1f}" for a, b in (P(0, 0), P(1, 0), P(1, 1), P(0, 1))), t["ground"][0]))
-        s += draw(m, P, 0, 0, min(150, 40 + 110 * math.sqrt(m[0] / 600)), t["greens"][2], t)[0]
+        shadows = []
+        parts = draw(m, P, 0, 0, min(150, 40 + 110 * math.sqrt(m[0] / 600)), t["greens"][2], t, shadows=shadows)[0]
+        s.append(f'<g fill="#000000" opacity="{".5" if t["window_off"] else ".16"}">' + "".join(shadows) + "</g>")
+        s += parts
         s.append(f'<text x="{x0:.0f}" y="{y0 + cell / 4 + 40:.0f}" text-anchor="middle" font-family="sans-serif" font-size="11" fill="{t["text"]}">{m[1]}</text>')
         s.append(f'<text x="{x0:.0f}" y="{y0 + cell / 4 + 56:.0f}" text-anchor="middle" font-family="sans-serif" font-size="11" fill="{t["muted"]}">{m[0]} m</text>')
     W, H = columns * w, math.ceil(len(drawn) / columns) * h + 10

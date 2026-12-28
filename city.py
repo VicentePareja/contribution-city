@@ -313,9 +313,10 @@ def folded_cells(days, gap=1):
 
 def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar", mono=False):
     if mono:
-        t = dict(t, mono=True)
-    width, height = 860, 520 if meters else 470
+        t = dict(t, mono=True, trunk=mix(t["tree"], "#000000", 0.45))
     skyline = layout in ("skyline", "folded")  # both fit a square-ish plot in the card
+    hero = meters and skyline  # the landmarks are the point: the figures go in a row on top, and the city gets the card
+    width, height = 860, 600 if hero else 520 if meters else 470
     if skyline:
         cells, weeks, rows = skyline_cells(days) if layout == "skyline" else folded_cells(days)
         iso = Iso(min(46, 2 * 470 / (weeks + rows)))
@@ -336,6 +337,10 @@ def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar", mon
     drawing.append(polygon([P(sx1, sy0), P(sx1, sy1), P(sx1, sy1, -thickness), P(sx1, sy0, -thickness)], g[2]))
     drawing.append(polygon([P(sx0, sy1), P(sx1, sy1), P(sx1, sy1, -thickness), P(sx0, sy1, -thickness)], g[1]))
     drawing.append(polygon([P(sx0, sy0), P(sx1, sy0), P(sx1, sy1), P(sx0, sy1)], g[0]))
+    if hero:  # a model on a table: a strip of turf along the top of its sides
+        turf = mix(t["grass"], "#000000", 0.08 if t["window_off"] else 0.18)
+        drawing.append(polygon([P(sx1, sy0), P(sx1, sy1), P(sx1, sy1, -3), P(sx1, sy0, -3)], turf))
+        drawing.append(polygon([P(sx0, sy1), P(sx1, sy1), P(sx1, sy1, -3), P(sx0, sy1, -3)], mix(turf, "#000000", 0.15)))
     if layout == "folded":  # the street between bands of weeks, and the months along each band, as on GitHub
         road = mix(g[0], "#ffffff", 0.1) if t["window_off"] else mix(g[0], "#000000", 0.2)
         dash = mix(road, "#ffffff", 0.5)
@@ -372,30 +377,58 @@ def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar", mon
                 drawing.append(line(P(gx + ox, gy + oy, -1), P(gx + ox + 0.18, gy + oy - 0.04, -1), t["wave"], 1.1))
         else:
             drawing.append(polygon([P(gx + .08, gy + .08), P(gx + .92, gy + .08), P(gx + .92, gy + .92), P(gx + .08, gy + .92)], t["grass"]))
+    if hero:  # every built day stands on its own lot, so streets show between them
+        lot = mix(g[0], "#ffffff", 0.05) if t["window_off"] else mix(g[0], "#ffffff", 0.6)
+        curb = mix(g[0], "#000000", 0.12) if t["window_off"] else mix(g[0], "#000000", 0.07)
+        for gx, gy, _, c in cells:
+            if c:
+                drawing.append(polygon([P(gx + .06, gy + .06), P(gx + .94, gy + .06), P(gx + .94, gy + .94), P(gx + .06, gy + .94)], lot,
+                                       f' stroke="{curb}" stroke-width=".8"'))
+        if layout == "folded":  # the rest of this week: lots marked out, waiting for their days
+            rest = [(today + dt.timedelta(days=i), 0) for i in range(1, 7)]
+            rest = rest[:next((i for i, (d, _) in enumerate(rest) if d.weekday() == 6), len(rest))]  # up to Saturday
+            for gx, gy, _, _ in folded_cells(days + rest)[0][len(days):]:
+                if gy < rows:
+                    drawing.append(polygon([P(gx + .1, gy + .1), P(gx + .9, gy + .1), P(gx + .9, gy + .9), P(gx + .1, gy + .9)], "none",
+                                           f' stroke="{curb}" stroke-width=".9" stroke-dasharray="3 2"'))
 
     # In meters: every landmark on one scale. The tallest fills the card; `power` 1 is a true scale, and less than 1 lifts the small ones.
     real = {day: landmarks.nearest(c, variant(day)) for _, _, day, c in cells if c} if meters else {}
     top = max((m[0] for m in real.values()), default=1)
     label = None
+    # In meters the city also has light: every landmark throws its shadow on the ground (they are all drawn here, under
+    # every building), and the far ones fade a little into the air.
+    shadows, under = [], len(drawing)
+    depth = max(1, weeks + rows - 2)
     for gx, gy, day, c in sorted(cells, key=lambda k: (k[0] + k[1], k[0])):
         if not c:
             if not is_water(gx, gy):
                 drawing += park(iso, gx, gy, t, variant(day))
             continue
         level = min(3, int(4 * c / peak - 1e-9))
+        if hero and t["window_off"] and (gx + gy) % 2 == 0:  # a street lamp at the back corner of the lot, lit at night
+            foot, head = P(gx, gy), P(gx, gy, 8)
+            drawing.append(line(foot, head, mix(g[0], "#ffffff", 0.25), 0.8))
+            drawing.append(f'<circle cx="{head[0]:.1f}" cy="{head[1]:.1f}" r="3.2" fill="{t["window"]}" fill-opacity=".16"/>')
+            drawing.append(f'<circle cx="{head[0]:.1f}" cy="{head[1]:.1f}" r="1" fill="{t["window"]}"/>')
         if meters:
             m, _, how, _ = real[day]
-            h, base = max(9, (200 if skyline else 230) * (m / top) ** power), t["greens"][min(3, int(4 * (c / peak) ** 0.5))]
+            h, base = max(9, (200 if skyline and not hero else 210 if hero else 230) * (m / top) ** power), t["greens"][min(3, int(4 * (c / peak) ** 0.5))]
             if skyline and h > 40:  # a plaza under the big ones: the taller, the wider and higher its base
                 f = min(1.0, (h - 40) / 120)
                 r, z = 0.36 + 0.12 * f, 1 + 3 * f
                 drawing += prism(iso.p, gx + 0.5 - r, gy + 0.5 - r, gx + 0.5 + r, gy + 0.5 + r, 0, z, g[0] if f < 1 else mix(g[0], "#000000", 0.04), {"window_off": None}, 0)
+            fog = 0.22 * max(0.0, 1 - (gx + gy) / depth)
             if how:
-                parts, tip = landmarks.draw(real[day], iso.p, gx, gy, h, base, t)
+                parts, tip = landmarks.draw(real[day], iso.p, gx, gy, h, base, t, fog, shadows)
                 drawing += parts
             else:
-                drawing += house(iso, gx, gy, h, base, t, variant(day), detail=True)
+                drawing += house(iso, gx, gy, h, mix(base, t["background"], fog), t, variant(day), detail=True)
                 tip = iso.p(gx + 0.5, gy + 0.5, h)
+                sx, sy = landmarks.SUN[0] / iso.w, landmarks.SUN[1] / iso.w
+                z = max(6.0, h * 0.55) + max(6.0, h * 0.5) * 0.6
+                shadows.append(landmarks.shadow_polygon([iso.p(x, y) for x in (gx + 0.2, gx + 0.8) for y in (gy + 0.2, gy + 0.8)]
+                                                        + [iso.p(x + sx * z, y + sy * z) for x in (gx + 0.2, gx + 0.8) for y in (gy + 0.2, gy + 0.8)]))
             label = tip if day == e["best_date"] else label
         elif day == e["best_date"]:
             parts, label = tower(iso, gx, gy, max_height * 1.15, t)
@@ -407,6 +440,12 @@ def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar", mon
             else:
                 drawing += building(iso, gx, gy, h, t["greens"][level], t, variant(day))
 
+    if shadows:
+        ground = " ".join(f"{x:.1f},{y:.1f}" for x, y in (P(sx0, sy0), P(sx1, sy0), P(sx1, sy1), P(sx0, sy1)))
+        drawing[under:under] = [f'<clipPath id="cc-ground"><polygon points="{ground}"/></clipPath>'
+                                f'<g clip-path="url(#cc-ground)" fill="#000000" opacity="{".5" if t["window_off"] else ".16"}">'
+                                + "".join(shadows) + "</g>"]
+
     # Framing: the city on the right, centred in its space.
     xs, ys = [], []
     for s in drawing:
@@ -414,12 +453,12 @@ def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar", mon
             for pair in s.split('points="')[1].split('"')[0].split():
                 x, y = map(float, pair.split(","))
                 xs.append(x); ys.append(y)
-    area_x0, area_x1, area_y0, area_y1 = 330, width - 30, 40, height - 30
+    area_x0, area_x1, area_y0, area_y1 = (24, width - 24, 150, height - 36) if hero else (330, width - 30, 40, height - 30)
     side = 1 if skyline else -1  # skyline: the caption goes right of the tip, where the plot leaves room
     if label and skyline:
         ys.append(label[1] - 46)
         xs.append(label[0] + side * 200)
-    grow = 1.35 if layout == "folded" else 1.0  # the folded plot is small: it may grow to fill the card
+    grow = 2.4 if hero else 1.35 if layout == "folded" else 1.0  # the folded plot is small: it may grow to fill the card
     scale = min(grow, (area_x1 - area_x0) / (max(xs) - min(xs)), (area_y1 - area_y0) / (max(ys) - min(ys))) if skyline else 1.0
     dx = area_x0 + (area_x1 - area_x0 - scale * (max(xs) - min(xs))) / 2 - scale * min(xs)
     dy = area_y0 + (area_y1 - area_y0 - scale * (max(ys) - min(ys))) / 2 - scale * min(ys)
@@ -430,6 +469,23 @@ def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar", mon
          f"<defs><style>{css}</style>{landmarks.defs(t) if meters else ''}</defs>",
          f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="14" fill="{t["background"]}" stroke="{t["border"]}"/>',
          f'<g transform="translate({dx:.1f},{dy:.1f})' + (f' scale({scale:.3f})' if scale != 1 else "") + '">', *drawing]
+    if hero and t["window_off"]:  # a few stars, only in the sky behind the city, away from the words
+        to_card = lambda q: (dx + scale * q[0], dy + scale * q[1])      # noqa: E731
+        (lx, ly), (tx, ty), (rx, ry) = to_card(P(sx0, sy1)), to_card(P(sx0, sy0)), to_card(P(sx1, sy0))
+        box = (label[0] * scale + dx - 10, label[1] * scale + dy - 60, label[0] * scale + dx + 240, label[1] * scale + dy) if label else None
+        stars, seed = [], 7
+        for _ in range(90):
+            seed = (seed * 1103515245 + 12345) % 2 ** 31
+            x, y, r = 30 + (seed % 800), 150 + (seed >> 10) % 260, 0.5 + (seed >> 20) % 7 / 10
+            edge = ly + (ty - ly) * (x - lx) / (tx - lx) if x < tx else ty + (ry - ty) * (x - tx) / (rx - tx)
+            if y < edge - 12 and not (box and box[0] < x < box[2] and box[1] < y < box[3]):
+                stars.append(f'<circle cx="{x}" cy="{y}" r="{r:.1f}" fill="#c9d1d9" fill-opacity="{0.25 + (seed >> 15) % 5 / 10:.2f}"/>')
+        s[3:3] = stars[:40]
+    elif hero:  # by day, a soft green light behind the city
+        cx, cy = dx + scale * (min(xs) + max(xs)) / 2, dy + scale * (min(ys) + max(ys)) / 2
+        s[1] = s[1].replace("</defs>", '<radialGradient id="cc-glow"><stop offset="0" stop-color="#dafbe1" stop-opacity=".9"/>'
+                                       '<stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient></defs>')
+        s.insert(3, f'<ellipse cx="{cx:.0f}" cy="{cy:.0f}" rx="{scale * (max(xs) - min(xs)) * 0.62:.0f}" ry="{scale * (max(ys) - min(ys)) * 0.5:.0f}" fill="url(#cc-glow)"/>')
     for gx, gy, name in month_labels:  # on the ground, beside the band, at its first week
         X, Y = iso.p(gx + 0.2, gy)
         s.append(f'<text x="{X:.1f}" y="{Y:.1f}" font-family="Int" font-weight="600" font-size="{11 / scale:g}" fill="{t["muted"]}" '
@@ -446,11 +502,17 @@ def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar", mon
     s.append("</g>")
 
     x = 40
-    s.append(f'<text x="{x}" y="62" font-family="Int" font-weight="600" font-size="14" fill="{t["muted"]}">'
+    s.append(f'<text x="{x}" y="{50 if hero else 62}" font-family="Int" font-weight="600" font-size="14" fill="{t["muted"]}">'
              f'My last {n} days on GitHub{", 1 contribution = 1 meter" if meters else ""}</text>')
     figures = [(thousands(e["total"]), "contributions"), (f'{e["best_streak"]} days', "best streak"),
                (thousands(e["best"]), "most in a day"), (f'{e["average"]:.1f}', "daily average")]
-    for i, (number, caption) in enumerate(figures):
+    for i, (number, caption) in enumerate(figures if hero else []):  # in a row, with a thin rule between them
+        cx = x + i * 196
+        if i:
+            s.append(f'<line x1="{cx - 22}" y1="76" x2="{cx - 22}" y2="122" stroke="{t["border"]}" stroke-width="1"/>')
+        s.append(f'<text x="{cx}" y="106" font-family="Bric" font-weight="800" font-size="36" fill="{t["text"]}">{number}</text>')
+        s.append(f'<text x="{cx + 1}" y="126" font-family="Int" font-weight="400" font-size="12" fill="{t["muted"]}">{caption}</text>')
+    for i, (number, caption) in enumerate([] if hero else figures):
         y = 128 + i * 76
         s.append(f'<text x="{x}" y="{y}" font-family="Bric" font-weight="800" font-size="46" fill="{t["text"]}">{number}</text>')
         s.append(f'<text x="{x + 2}" y="{y + 26}" font-family="Int" font-weight="400" font-size="13" fill="{t["muted"]}">{caption}</text>')

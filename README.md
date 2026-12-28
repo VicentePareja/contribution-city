@@ -16,10 +16,11 @@ Your GitHub contributions as an isometric 3D city. Every day is a building, as t
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="examples/meters-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="examples/meters-light.svg">
-    <img src="examples/meters-light.svg" alt="The same idea in meters: each day is a real landmark, from a moai to the CN Tower">
+    <img src="examples/meters-light.svg" alt="The same idea in meters, folded: each day is a real landmark on its own lot, from a moai to Taipei 101">
   </picture>
 </p>
 
+- **A city with light:** in meters, every landmark casts its shadow and the far ones fade a little into the air. With `layout: folded` or `skyline`, the figures go in a row on top so the city gets the whole card, each day stands on its own lot with streets between them, and the rest of the week is marked out, waiting. At night the street lamps come on, and there are stars.
 - **All green:** with `mono: true`, every landmark is drawn in the calendar's greens, as light or dark as its real colours.
 - **Folded:** with `layout: folded`, the calendar wraps into bands of weeks, with a street between them and the months along each band, so it fills the card.
 - **Skyline:** with `layout: skyline`, the days go on a square plot with the tallest at the back and the quiet ones in front, so every building shows. The default, `calendar`, lays them out like GitHub's calendar.
