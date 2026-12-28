@@ -193,8 +193,9 @@ def variant(day):
     return int(hashlib.md5(day.isoformat().encode()).hexdigest(), 16)
 
 
-def house(iso, gx, gy, h, base, t, v):
-    """A house with a gabled roof; the ridge runs along the weeks or along the weekdays, depending on the date."""
+def house(iso, gx, gy, h, base, t, v, detail=False):
+    """A house with a gabled roof; the ridge runs along the weeks or along the weekdays, depending on the date.
+    With `detail` (in meters) it also has a chimney, a door and windows, by day as well."""
     P = iso.p
     m = 0.2
     x0, y0, x1, y1 = gx + m, gy + m, gx + 1 - m, gy + 1 - m
@@ -202,18 +203,35 @@ def house(iso, gx, gy, h, base, t, v):
     right, left = base, mix(base, "#000000", 0.25)
     sun, shade = mix(base, "#000000", 0.22), mix(base, "#000000", 0.42)
     s = []
+
+    def chimney():
+        if detail:
+            cx, cy = (x0 + 0.1, y0 + 0.12) if v % 2 == 0 else (x0 + 0.12, y0 + 0.1)
+            s.extend(prism(P, cx, cy, cx + 0.1, cy + 0.1, wall * 0.9, wall + rise * 0.85, mix(base, "#000000", 0.1), {"window_off": None}))
     if v % 2 == 0:  # ridge along the weeks
         ym, top = (y0 + y1) / 2, wall + rise
         s.append(polygon([P(x0, y0, wall), P(x1, y0, wall), P(x1, ym, top), P(x0, ym, top)], shade))
+        chimney()
         s.append(polygon([P(x1, y0, 0), P(x1, y1, 0), P(x1, y1, wall), P(x1, ym, top), P(x1, y0, wall)], right))
         s.append(polygon([P(x0, y1, 0), P(x1, y1, 0), P(x1, y1, wall), P(x0, y1, wall)], left))
         s.append(polygon([P(x0, y1, wall), P(x1, y1, wall), P(x1, ym, top), P(x0, ym, top)], sun))
     else:  # ridge along the weekdays
         xm, top = (x0 + x1) / 2, wall + rise
         s.append(polygon([P(x0, y0, wall), P(x0, y1, wall), P(xm, y1, top), P(xm, y0, top)], shade))
+        chimney()
         s.append(polygon([P(x1, y0, 0), P(x1, y1, 0), P(x1, y1, wall), P(x1, y0, wall)], right))
         s.append(polygon([P(x0, y1, 0), P(x1, y1, 0), P(x1, y1, wall), P(xm, y1, top), P(x0, y1, wall)], left))
         s.append(polygon([P(x1, y0, wall), P(x1, y1, wall), P(xm, y1, top), P(xm, y0, top)], sun))
+    if detail:  # a door on the right, a window on the left; lit at night
+        door = mix(base, "#000000", 0.45)
+        pane, op = (t["window"], ' fill-opacity=".85"') if t["window_off"] else (mix(base, "#ffffff", 0.6), "")
+        dy = y0 + (y1 - y0) * 0.55
+        s.append(polygon([P(x1, dy, 0), P(x1, dy + 0.16, 0), P(x1, dy + 0.16, wall * 0.62), P(x1, dy, wall * 0.62)], door))
+        wy = y0 + (y1 - y0) * 0.12
+        s.append(polygon([P(x1, wy, wall * 0.32), P(x1, wy + 0.14, wall * 0.32), P(x1, wy + 0.14, wall * 0.7), P(x1, wy, wall * 0.7)], pane, op))
+        for wx in (x0 + (x1 - x0) * 0.18, x0 + (x1 - x0) * 0.6):
+            s.append(polygon([P(wx, y1, wall * 0.32), P(wx + 0.14, y1, wall * 0.32), P(wx + 0.14, y1, wall * 0.7), P(wx, y1, wall * 0.7)], pane, op))
+        return s
     if not t["window_off"]:  # by day, no windows
         return s
     vy = y0 + (y1 - y0) * 0.38
@@ -376,7 +394,7 @@ def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar", mon
                 parts, tip = landmarks.draw(real[day], iso.p, gx, gy, h, base, t) if how else tower(iso, gx, gy, h, t)
                 drawing += parts
             else:
-                drawing += house(iso, gx, gy, h, base, t, variant(day))
+                drawing += house(iso, gx, gy, h, base, t, variant(day), detail=True)
                 tip = iso.p(gx + 0.5, gy + 0.5, h)
             label = tip if day == e["best_date"] else label
         elif day == e["best_date"]:

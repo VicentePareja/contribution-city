@@ -40,29 +40,70 @@ class Pen:
         extra = f' fill-opacity="{opacity}"' if opacity else ""
         self.s.append(f'<polygon points="{" ".join(f"{x:.1f},{y:.1f}" for x, y in points)}" fill="{self.green(fill)}"{extra}/>')
 
-    def box(self, a0, a1, z0, z1, color=None, b0=None, b1=None, x=0, y=0, roof=True):
-        """A box that tapers from half-width a0 to a1 (b0 to b1 the other way), with its two visible faces and its roof."""
+    def line(self, a, b, color, width=0.6, opacity=None):
+        """A straight stroke between two points already on screen."""
+        extra = f' stroke-opacity="{opacity}"' if opacity else ""
+        self.s.append(f'<line x1="{a[0]:.1f}" y1="{a[1]:.1f}" x2="{b[0]:.1f}" y2="{b[1]:.1f}" stroke="{self.green(color)}" stroke-width="{width}" stroke-linecap="round"{extra}/>')
+
+    def curve(self, points, color, width=0.8, opacity=None):
+        """A stroke through points (x, y, z): cables, branches, ribs."""
+        extra = f' stroke-opacity="{opacity}"' if opacity else ""
+        pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in (self.at(*q) for q in points))
+        self.s.append(f'<polyline points="{pts}" fill="none" stroke="{self.green(color)}" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round"{extra}/>')
+
+    def box(self, a0, a1, z0, z1, color=None, b0=None, b1=None, x=0, y=0, roof=True, edge=True):
+        """A box that tapers from half-width a0 to a1 (b0 to b1 the other way), with its two visible faces and its roof.
+        A thin light line on the corner that faces us gives it a crisp edge."""
         c = color or self.base
         b0, b1 = a0 if b0 is None else b0, a1 if b1 is None else b1
         A = lambda dx, dy, z: self.at(x + dx, y + dy, z)      # noqa: E731
         self.shape([A(a0, -b0, z0), A(a0, b0, z0), A(a1, b1, z1), A(a1, -b1, z1)], c)
         self.shape([A(-a0, b0, z0), A(a0, b0, z0), A(a1, b1, z1), A(-a1, b1, z1)], mix(c, "#000000", 0.25))
+        if edge and (z1 - z0) * self.h > 4:
+            self.line(A(a0, b0, z0), A(a1, b1, z1), mix(c, "#ffffff", 0.35), 0.5, 0.8)
         if roof and a1 > 0.01:
             self.shape([A(-a1, -b1, z1), A(a1, -b1, z1), A(a1, b1, z1), A(-a1, b1, z1)], mix(c, "#ffffff", 0.22))
+
+    def around(self, cx, r, z, a, y=0):
+        """The point at angle `a` on a ring of radius r: 0 is the lit side, pi/2 the front, pi the shaded side."""
+        X, Y = self.at(cx, y, z)
+        w = r * self.k * abs(self.P(1, 0)[0] - self.P(0, 1)[0]) * 0.7071
+        return X + w * math.cos(a), Y + w / 2 * math.sin(a)
 
     def cone(self, r0, r1, z0, z1, color=None, x=0, y=0, x1=None, roof=True):
         """A round section from radius r0 to r1: lit on the right, in shade on the left. `x1` leans it."""
         c, n, x1 = color or self.base, 6, x if x1 is None else x1
 
         def ring(cx, r, z, a, b):
-            X, Y = self.at(cx, y, z)
-            w = r * self.k * abs(self.P(1, 0)[0] - self.P(0, 1)[0]) * 0.7071
-            return [(X + w * math.cos(a + (b - a) * i / n), Y + w / 2 * math.sin(a + (b - a) * i / n)) for i in range(n + 1)]
+            return [self.around(cx, r, z, a + (b - a) * i / n, y) for i in range(n + 1)]
         half = math.pi / 2
         self.shape(ring(x, r0, z0, 0, half) + ring(x1, r1, z1, half, 0), c)
         self.shape(ring(x, r0, z0, half, math.pi) + ring(x1, r1, z1, math.pi, half), mix(c, "#000000", 0.25))
         if roof and r1 > 0.01:
             self.shape(ring(x1, r1, z1, 0, 2 * math.pi) + ring(x1, r1, z1, math.pi, 2 * math.pi), mix(c, "#ffffff", 0.22))
+
+    def ribs(self, r0, r1, z0, z1, n, color, x=0, y=0, x1=None, width=0.5, opacity=0.7):
+        """Vertical lines spread over the visible half of a round section: columns, mullions, folds."""
+        x1 = x if x1 is None else x1
+        for i in range(1, n + 1):
+            a = math.pi * i / (n + 1)
+            self.line(self.around(x, r0, z0, a, y), self.around(x1, r1, z1, a, y), color, width, opacity)
+
+    def spiral(self, r, z0, z1, pitch, color):
+        """Bands that wind up a round section, like a barber's pole: `r` gives the radius at each height."""
+        n = 10
+        for k in range(-1, int((z1 - z0) / pitch) + 2):
+            low = [(math.pi * i / n, z0 + pitch * (k + i / n / 2)) for i in range(n + 1)]
+            band = low + [(a, z + pitch / 2) for a, z in reversed(low)]
+            pts = [(a, min(z1, max(z0, z))) for a, z in band]
+            if all(z in (z0, z1) for _, z in pts):
+                continue
+            self.shape([self.around(0, r(z), z, a) for a, z in pts], color)
+
+    def blob(self, x, y, z, r, color, tall=0.06):
+        """A rounded clump, for leaves: a short widening cone under a short narrowing one."""
+        self.cone(r * 0.45, r, z - tall * 0.55, z, mix(color, "#000000", 0.18), x=x, y=y, roof=False)
+        self.cone(r, r * 0.35, z, z + tall * 0.45, color, x=x, y=y)
 
     def mast(self, z0, z1, width=1.2, color=None, x=0, y=0, x1=None, y1=None):
         (ax, ay), (bx, by) = self.at(x, y, z0), self.at(x if x1 is None else x1, y if y1 is None else y1, z1)
@@ -73,8 +114,12 @@ class Pen:
         self.shape([self.at(r, u, z) if face == "right" else self.at(u, r, z) for u, z in points], color, opacity)
 
     def lights(self, a0, a1, z0, z1, rows, columns=3):
-        """Lit windows, only at night."""
+        """Lit windows at night; by day, the lines of the facade (its piers between the windows)."""
         if not self.night:
+            for k in range(1, columns):
+                u0, u1 = a0 * (2 * k / columns - 1), a1 * (2 * k / columns - 1)
+                self.line(self.at(a0, u0, z0), self.at(a1, u1, z1), self.light, 0.6, 0.55)
+                self.line(self.at(u0, a0, z0), self.at(u1, a1, z1), self.light, 0.6, 0.35)
             return
         for i in range(rows):
             f = (i + 0.35) / rows
@@ -87,101 +132,198 @@ class Pen:
                     self.on("left", a, [(u - w, z), (u + w, z), (u + w, z + d), (u - w, z + d)], self.t["window"], 0.45)
 
 
+def rect(u0, u1, z0, z1):
+    return [(u0, z0), (u1, z0), (u1, z1), (u0, z1)]
+
+
+def arched(u0, u1, z0, z1, rise=None):
+    """An opening with a round top, as (along the face, height) points."""
+    rise = (u1 - u0) / 2 if rise is None else rise
+    mid, half = (u0 + u1) / 2, (u1 - u0) / 2
+    return [(u0, z0), (u1, z0)] + [(mid + half * math.cos(math.pi * i / 6), z1 - rise + rise * math.sin(math.pi * i / 6)) for i in range(7)]
+
+
 def moai(p):
-    p.box(0.3, 0.3, 0, 0.08, mix(p.base, "#000000", 0.3), 0.3, 0.3)
-    p.box(0.15, 0.19, 0.08, 0.5, None, 0.2, 0.22)
-    p.box(0.13, 0.14, 0.5, 1, mix(p.base, "#ffffff", 0.12), 0.13, 0.15)
-    p.on("right", 0.145, [(-0.13, 0.84), (0.13, 0.84), (0.13, 0.76), (-0.13, 0.76)], p.dark)
-    p.on("right", 0.16, [(-0.035, 0.82), (0.035, 0.82), (0.055, 0.63), (-0.055, 0.63)], p.light)
+    stone = mix(p.base, "#000000", 0.3)
+    p.box(0.34, 0.32, 0, 0.05, stone, 0.3, 0.28)       # the ahu, the platform it stands on
+    p.box(0.3, 0.3, 0.05, 0.09, mix(stone, "#ffffff", 0.15), 0.26, 0.26)
+    p.box(0.16, 0.16, 0.09, 0.47, None, 0.19, 0.2)     # the torso, with the arms down its sides and the hands meeting low
+    for u in (-0.15, 0.15):
+        p.on("right", 0.161, [(u - 0.025, 0.12), (u + 0.025, 0.12), (u + 0.02, 0.4), (u - 0.02, 0.4)], p.light, 0.45)
+    p.on("right", 0.161, rect(-0.13, 0.13, 0.14, 0.17), p.light, 0.45)
+    p.box(0.14, 0.14, 0.47, 0.92, mix(p.base, "#ffffff", 0.12), 0.15, 0.15)       # the long head
+    for u in (-0.08, 0.08):
+        p.on("right", 0.141, rect(u - 0.045, u + 0.045, 0.69, 0.75), p.dark, 0.8)    # deep eyes under the brow
+    p.on("left", 0.151, rect(-0.05, 0.02, 0.58, 0.82), p.light, 0.6)                # a long ear
+    p.on("right", 0.141, rect(-0.07, 0.07, 0.53, 0.55), p.dark, 0.7)                # the mouth
+    p.box(0.02, 0.02, 0.75, 0.8, None, 0.14, 0.14, x=0.155)                         # the heavy brow
+    p.box(0.035, 0.012, 0.58, 0.75, mix(p.base, "#ffffff", 0.2), 0.04, 0.025, x=0.165)  # the nose
+    p.cone(0.1, 0.1, 0.92, 1, "#8e3b2b")                                            # the pukao, red stone
 
 
 def sphinx(p):
-    p.box(0.42, 0.42, 0, 0.3, None, 0.17, 0.15)
-    p.box(0.3, 0.26, 0.3, 0.55, None, 0.14, 0.1, x=-0.1)
-    p.box(0.17, 0.11, 0.42, 1, mix(p.base, "#ffffff", 0.15), 0.17, 0.11, x=0.16)
-    p.shape([p.at(0.3, -0.06, 0.92), p.at(0.3, 0.06, 0.92), p.at(0.31, 0.07, 0.62), p.at(0.31, -0.07, 0.62)], p.dark, 0.7)
+    sand = mix(p.base, "#000000", 0.25)
+    p.box(0.47, 0.47, 0, 0.03, sand, 0.24, 0.24)                                  # the floor of its enclosure
+    p.box(0.3, 0.28, 0.03, 0.36, None, 0.15, 0.13, x=-0.15)                        # the lion's back, low at the rear
+    p.box(0.08, 0.07, 0.03, 0.1, mix(p.base, "#000000", 0.1), 0.17, 0.15, x=-0.3)    # the haunch
+    p.box(0.12, 0.1, 0.03, 0.54, None, 0.16, 0.14, x=0.1)                          # the chest
+    p.box(0.1, 0.07, 0.5, 0.93, mix(p.base, "#ffffff", 0.12), 0.18, 0.09, x=0.15)   # the nemes, wide at the shoulders
+    for z in (0.62, 0.7, 0.78):
+        p.on("left", 0.18 - 0.09 * (z - 0.5) / 0.43 + 0.003, rect(0.07, 0.22, z, z + 0.03), p.dark, 0.35)  # its stripes
+    p.box(0.07, 0.06, 0.6, 0.9, mix(p.base, "#ffffff", 0.22), 0.075, 0.065, x=0.21)  # the face
+    p.on("right", 0.281, rect(-0.05, 0.05, 0.76, 0.79), p.dark, 0.8)
+    p.on("right", 0.281, rect(-0.015, 0.015, 0.66, 0.76), p.light, 0.8)
+    for y in (-0.09, 0.09):
+        p.box(0.13, 0.12, 0.03, 0.12, None, 0.045, 0.04, x=0.33, y=y)              # the paws, stretched forward
 
 
 def castillo(p):
-    n = 7
+    n = 9
     for i in range(n):
         a = 0.46 - 0.29 * i / n
-        p.box(a, a - 0.02, 0.78 * i / n, 0.78 * (i + 1) / n)
-    p.shape([p.at(0.47, -0.06, 0), p.at(0.47, 0.06, 0), p.at(0.18, 0.06, 0.78), p.at(0.18, -0.06, 0.78)], p.light)
-    p.shape([p.at(-0.06, 0.47, 0), p.at(0.06, 0.47, 0), p.at(0.06, 0.18, 0.78), p.at(-0.06, 0.18, 0.78)], mix(p.light, "#000000", 0.2))
-    p.box(0.12, 0.12, 0.78, 1, p.light)
-    p.on("right", 0.121, [(-0.03, 0.78), (0.03, 0.78), (0.03, 0.93), (-0.03, 0.93)], p.dark)
+        p.box(a, a - 0.02, 0.76 * i / n, 0.76 * (i + 1) / n)
+    for face, u, c in (("right", 0, p.light), ("left", 0, mix(p.light, "#000000", 0.2))):   # the stairs, with their balustrades
+        pts = [(u - 0.07, 0), (u + 0.07, 0), (u + 0.07, 0.76), (u - 0.07, 0.76)]
+        p.shape([p.at(0.47 - 0.29 * z / 0.76, w, z) if face == "right" else p.at(w, 0.47 - 0.29 * z / 0.76, z) for w, z in pts], c)
+        for w in (-0.07, 0.07):
+            p.curve([(0.47 - 0.29 * z / 0.76, w, z) if face == "right" else (w, 0.47 - 0.29 * z / 0.76, z) for z in (0, 0.76)], p.dark, 0.7)
+    p.box(0.13, 0.12, 0.76, 0.93, p.light)                                          # the temple on top
+    p.on("right", 0.121, rect(-0.04, 0.04, 0.76, 0.88), p.dark)
+    p.on("left", 0.121, rect(-0.04, 0.04, 0.76, 0.88), p.dark, 0.8)
+    p.box(0.14, 0.13, 0.93, 0.96, mix(p.light, "#ffffff", 0.2))
+    p.box(0.1, 0.06, 0.96, 1, p.light)
 
 
 def araucaria(p):
-    p.mast(0, 0.8, 2, p.t["trunk"])
-    for z, r in ((0.6, 0.24), (0.7, 0.34), (0.8, 0.3), (0.9, 0.18)):
-        p.cone(r * 0.55, r, z, z + 0.05, mix(p.t["tree"], "#000000", 0.15), roof=False)
-        p.cone(r, r * 0.5, z + 0.05, z + 0.1, mix(p.t["tree"], "#ffffff", (z - 0.5) / 2.5))
+    """Branches in whorls up a bare trunk, each one turning up at its end into a tuft: a dome on a pole."""
+    leaf, trunk = p.t["tree"], p.t["trunk"]
+    tufts = []
+    for i, (z, r) in enumerate(((0.56, 0.3), (0.65, 0.35), (0.74, 0.33), (0.82, 0.27), (0.89, 0.19), (0.94, 0.1))):
+        for k in range(5):
+            a = 2 * math.pi * k / 5 + i * 0.7
+            tufts.append((r * math.cos(a), r * math.sin(a), z))
+
+    def branch(x, y, z):
+        p.curve([(0, 0, z - 0.05), (x * 0.55, y * 0.55, z - 0.045), (x, y, z)], trunk, 1.1)
+        p.blob(x, y, z, 0.06, mix(leaf, "#ffffff", (z - 0.5) / 2.2), 0.045)
+    back = [b for b in tufts if b[0] + b[1] < 0]
+    for b in sorted(back, key=lambda b: b[0] + b[1]):
+        branch(*b)
+    p.cone(0.035, 0.018, 0, 0.97, trunk, roof=False)
+    for b in sorted((b for b in tufts if b not in back), key=lambda b: b[0] + b[1]):
+        branch(*b)
+    p.blob(0, 0, 0.97, 0.07, mix(leaf, "#ffffff", 0.2), 0.05)
 
 
 def christ(p):
-    p.box(0.16, 0.12, 0, 0.21, p.dark)
-    p.cone(0.1, 0.085, 0.21, 0.78, p.light)
-    p.box(0.05, 0.05, 0.74, 0.86, p.light, 0.4, 0.4)
-    p.cone(0.05, 0.04, 0.86, 1, p.light)
+    stone = mix(p.base, "#000000", 0.3)
+    p.box(0.17, 0.16, 0, 0.05, stone)                                              # the chapel in the pedestal
+    p.box(0.13, 0.12, 0.05, 0.19, mix(stone, "#ffffff", 0.12))
+    p.on("right", 0.126, arched(-0.04, 0.04, 0.05, 0.15), p.dark)
+    p.box(0.145, 0.14, 0.19, 0.21, stone)
+    p.cone(0.1, 0.07, 0.21, 0.8, p.light)                                           # the robe
+    p.ribs(0.1, 0.07, 0.22, 0.78, 4, mix(p.light, "#000000", 0.18), opacity=0.6)
+    p.box(0.05, 0.04, 0.68, 0.79, p.light, 0.17, 0.11)                              # the sleeves, falling from the arms
+    p.box(0.04, 0.035, 0.77, 0.82, p.light, 0.42, 0.42)                             # the open arms
+    p.cone(0.035, 0.03, 0.82, 0.85, p.light, roof=False)
+    p.cone(0.045, 0.035, 0.85, 1, p.light)                                          # the head
 
 
 def arch(p):
-    p.box(0.27, 0.27, 0, 0.84, None, 0.4, 0.4)
-    opening = [(-0.13, 0), (0.13, 0), (0.13, 0.4), (0.09, 0.53), (0, 0.6), (-0.09, 0.53), (-0.13, 0.4)]
-    p.on("right", 0.27, opening, p.dark)
+    p.box(0.27, 0.27, 0, 0.6, None, 0.4, 0.4, roof=False)
+    p.box(0.285, 0.285, 0.6, 0.64, p.light, 0.415, 0.415, roof=False)               # the first cornice
+    p.box(0.27, 0.27, 0.64, 0.78, None, 0.4, 0.4, roof=False)
+    p.box(0.28, 0.28, 0.78, 0.82, mix(p.base, "#ffffff", 0.2), 0.41, 0.41, roof=False)  # the frieze
+    p.box(0.3, 0.3, 0.82, 0.86, p.light, 0.43, 0.43, roof=False)                    # the main cornice
+    p.box(0.26, 0.26, 0.86, 1, None, 0.39, 0.39)                                    # the attic
+    for u in (-0.3, -0.15, 0, 0.15, 0.3):
+        p.on("right", 0.261, rect(u - 0.05, u + 0.05, 0.89, 0.97), p.dark, 0.35)
+    opening = arched(-0.13, 0.13, 0, 0.58)                                          # the great arch on the long face
+    p.on("right", 0.271, opening, p.dark)
     p.shape([p.at(u * 0.6, 0.4, z * 0.75) for u, z in opening], mix(p.dark, "#000000", 0.3))
-    p.box(0.3, 0.3, 0.84, 0.88, p.light, 0.43, 0.43)
-    p.box(0.26, 0.26, 0.88, 1, None, 0.39, 0.39)
+    for u in (-0.29, 0.29):                                                         # the reliefs on its piers
+        p.on("right", 0.272, rect(u - 0.06, u + 0.06, 0.12, 0.46), p.light, 0.45)
+        p.on("right", 0.272, rect(u - 0.07, u + 0.07, 0.03, 0.06), p.light, 0.45)
+    p.on("left", 0.401, arched(-0.08, 0.08, 0, 0.36), p.dark, 0.9)                  # the small arch on the short face
+    p.on("left", 0.402, rect(-0.2, 0.2, 0.47, 0.55), p.light, 0.3)
 
 
 def pisa(p):
     lean = lambda z: 0.17 * z      # noqa: E731
-    for i in range(7):
-        z0, z1 = i * 0.127, (i + 1) * 0.127
-        p.cone(0.2, 0.2, z0, z1 - 0.02, p.light, x=lean(z0), x1=lean(z1), roof=False)
-        p.cone(0.215, 0.215, z1 - 0.025, z1, None, x=lean(z1))
-    p.cone(0.14, 0.14, 0.889, 1, p.light, x=lean(0.889), x1=lean(1))
+    floors = [(0, 0.16)] + [(0.16 + i * 0.118, 0.16 + (i + 1) * 0.118) for i in range(6)]
+    column = mix(p.light, "#000000", 0.28)
+    for i, (z0, z1) in enumerate(floors):
+        p.cone(0.2, 0.2, z0, z1 - 0.02, p.light, x=lean(z0), x1=lean(z1 - 0.02), roof=False)
+        if i:   # the open galleries: a shadow under each cornice, and the columns
+            p.cone(0.201, 0.201, z1 - 0.05, z1 - 0.02, column, x=lean(z1 - 0.05), x1=lean(z1 - 0.02), roof=False)
+            p.ribs(0.2, 0.2, z0 + 0.01, z1 - 0.04, 7, column, x=lean(z0 + 0.01), x1=lean(z1 - 0.04), width=0.7, opacity=0.8)
+        else:
+            p.ribs(0.2, 0.2, z0 + 0.02, z1 - 0.03, 5, column, x=lean(z0), x1=lean(z1), width=0.7, opacity=0.6)
+        p.cone(0.218, 0.218, z1 - 0.02, z1, None, x=lean(z1 - 0.02), x1=lean(z1))
+    p.cone(0.14, 0.14, 0.868, 0.975, p.light, x=lean(0.868), x1=lean(0.975), roof=False)   # the belfry
+    p.ribs(0.14, 0.14, 0.88, 0.96, 4, column, x=lean(0.88), x1=lean(0.96), width=1, opacity=0.9)
+    p.cone(0.155, 0.15, 0.975, 1, None, x=lean(0.975), x1=lean(1))
 
 
 def lighthouse(p):
-    white = "#e6edf3" if p.night else "#ffffff"
-    p.box(0.17, 0.15, 0, 0.1, p.dark)
-    n = 9
-    for i in range(n):
-        a, b = i / n, (i + 1) / n
-        p.cone(0.125 - 0.05 * a, 0.125 - 0.05 * b, 0.1 + 0.72 * a, 0.1 + 0.72 * b, "#24292f" if i % 2 else white, roof=False)
-    p.cone(0.11, 0.11, 0.82, 0.85, p.dark)
-    p.cone(0.06, 0.06, 0.85, 0.93, p.gold)
-    p.cone(0.075, 0.01, 0.93, 1, p.dark, roof=False)
+    """Cape Hatteras: a brick base, the black spiral on a white tower, a gallery and the lantern."""
+    white, black = ("#e6edf3" if p.night else "#ffffff"), "#24292f"
+    p.box(0.19, 0.17, 0, 0.07, mix(p.base, "#000000", 0.3))
+    p.box(0.155, 0.15, 0.07, 0.1, p.dark)
+    r = lambda z: 0.125 - 0.05 * (z - 0.1) / 0.72      # noqa: E731
+    p.cone(r(0.1), r(0.82), 0.1, 0.82, white, roof=False)
+    p.spiral(r, 0.1, 0.82, 0.3, black)
+    p.cone(0.11, 0.11, 0.82, 0.845, p.dark)                                          # the gallery
+    p.ribs(0.105, 0.105, 0.845, 0.87, 6, p.dark, width=0.6, opacity=0.9)
+    p.cone(0.06, 0.06, 0.845, 0.93, p.gold, roof=False)                              # the lantern, with its frames
+    p.ribs(0.06, 0.06, 0.845, 0.93, 3, p.dark, width=0.6, opacity=0.8)
+    p.cone(0.075, 0.01, 0.93, 0.98, p.dark, roof=False)
+    p.mast(0.98, 1, 1, p.dark)
 
 
 def opera_house(p):
     white = "#e6edf3" if p.night else "#f6f8fa"
-    p.box(0.46, 0.46, 0, 0.18, None, 0.3, 0.3)
+    granite = mix(p.base, "#000000", 0.12)
+    p.box(0.46, 0.46, 0, 0.18, granite, 0.3, 0.3)                                    # the podium
+    for k in range(1, 7):                                                            # its broad stairs
+        z = 0.18 * k / 7
+        p.line(p.at(0.46, -0.24, z), p.at(0.46, 0.24, z), mix(granite, "#ffffff", 0.35), 0.6, 0.7)
     n = 8
     for y in (-0.13, 0.15):
         for x, r, z in ((-0.42, 0.3, 0.66), (-0.24, 0.36, 1.0), (0.04, 0.3, 0.72)):
             back = [(x + r * (1 - math.cos(a * math.pi / 2 / n)), 0.18 + (z - 0.18) * math.sin(a * math.pi / 2 / n)) for a in range(n + 1)]
             front = [(x + r * (0.62 + 0.38 * (1 - a / n) ** 1.6), z - (z - 0.18) * a / n) for a in range(n + 1)]
-            p.shape([p.at(u, y + 0.1 * (z - v) / z, v) for u, v in back + front], mix(white, "#000000", 0.14))
-            p.shape([p.at(u, y + 0.1 * (z - v) / z, v) for u, v in front] + [p.at(x + r * 0.62, y - 0.1, 0.18)], mix(p.base, "#000000", 0.2))
+            p.shape([p.at(u, y + 0.1 * (z - v) / z, v) for u, v in back + front], mix(white, "#000000", 0.1))
+            for f in (0.35, 0.65):                                                   # the tiles' chevron ribs
+                pts = [back[round(f * n)], front[round((1 - f) * n * 0.6)]]
+                p.curve([(u, y + 0.1 * (z - v) / z, v) for u, v in pts], mix(white, "#000000", 0.3), 0.5, 0.7)
+            p.curve([(u, y + 0.1 * (z - v) / z, v) for u, v in back], white, 0.8)
+            p.shape([p.at(u, y + 0.1 * (z - v) / z, v) for u, v in front] + [p.at(x + r * 0.62, y - 0.1, 0.18)], mix(p.base, "#000000", 0.25))
+            p.shape([p.at(u, y + 0.1 * (z - v) / z, v) for u, v in front[n // 2:]] + [p.at(x + r * 0.62, y - 0.1, 0.18)], p.t["window"] if p.night else p.light, 0.5)
 
 
 def taj_mahal(p):
     white = "#e6edf3" if p.night else "#f6f8fa"
     shade = mix(white, p.base, 0.18)
     p.box(0.47, 0.47, 0, 0.07, p.base)
+    for k in (-0.3, 0, 0.3):                                                         # arches along the plinth
+        p.on("right", 0.471, arched(k - 0.04, k + 0.04, 0.01, 0.06), p.dark, 0.5)
+        p.on("left", 0.471, arched(k - 0.04, k + 0.04, 0.01, 0.06), p.dark, 0.4)
 
     def minaret(x, y):
         p.cone(0.028, 0.02, 0.07, 0.6, shade, x=x, y=y)
+        for z in (0.24, 0.42):
+            p.cone(0.04, 0.04, z, z + 0.015, white, x=x, y=y)
         p.cone(0.03, 0.004, 0.6, 0.67, white, x=x, y=y, roof=False)
     for x, y in ((-0.4, -0.4), (0.4, -0.4), (-0.4, 0.4)):
         minaret(x, y)
     p.box(0.24, 0.24, 0.07, 0.44, shade)
     for face in ("right", "left"):
-        p.on(face, 0.241, [(-0.09, 0.07), (0.09, 0.07), (0.09, 0.3), (0, 0.4), (-0.09, 0.3)], mix(shade, "#000000", 0.35))
+        p.on(face, 0.241, rect(-0.12, 0.12, 0.07, 0.42), white, 0.6)                 # the iwan's frame
+        p.on(face, 0.242, [(-0.09, 0.07), (0.09, 0.07), (0.09, 0.3), (0, 0.4), (-0.09, 0.3)], mix(shade, "#000000", 0.35))
+        for u in (-0.19, 0.19):
+            p.on(face, 0.242, [(u - 0.03, 0.1), (u + 0.03, 0.1), (u + 0.03, 0.2), (u, 0.24), (u - 0.03, 0.2)], mix(shade, "#000000", 0.25))
+            p.on(face, 0.242, [(u - 0.03, 0.26), (u + 0.03, 0.26), (u + 0.03, 0.35), (u, 0.39), (u - 0.03, 0.35)], mix(shade, "#000000", 0.25))
     for x, y in ((-0.15, -0.15), (0.17, -0.15), (-0.15, 0.17)):
         p.cone(0.055, 0.055, 0.44, 0.5, shade, x=x, y=y, roof=False)
         p.cone(0.06, 0.004, 0.5, 0.6, white, x=x, y=y, roof=False)
@@ -195,121 +337,223 @@ def taj_mahal(p):
 
 
 def big_ben(p):
-    p.box(0.15, 0.15, 0, 0.56)
-    p.lights(0.15, 0.15, 0.04, 0.54, 7, 2)
-    p.box(0.175, 0.175, 0.56, 0.73, p.light)
+    stone = mix(p.base, "#ffffff", 0.08)
+    p.box(0.165, 0.16, 0, 0.04, p.dark)
+    p.box(0.15, 0.15, 0.04, 0.56, stone)
+    p.lights(0.15, 0.15, 0.06, 0.54, 7, 3)                                           # its gothic piers, or windows at night
     for face in ("right", "left"):
-        ring = [(0.115 * math.cos(a * math.pi / 5), 0.645 + 0.062 * math.sin(a * math.pi / 5)) for a in range(10)]
+        for z in (0.2, 0.38):
+            p.on(face, 0.151, rect(-0.15, 0.15, z, z + 0.012), p.light, 0.5)
+    p.box(0.175, 0.175, 0.56, 0.73, p.light)
+    for face in ("right", "left"):                                                   # the clock faces, with their hands
+        ring = [(0.115 * math.cos(a * math.pi / 8), 0.645 + 0.062 * math.sin(a * math.pi / 8)) for a in range(16)]
         p.on(face, 0.178, ring, p.gold if p.night else "#ffffff")
-    p.box(0.175, 0.1, 0.73, 0.82, p.dark)
-    p.box(0.1, 0.09, 0.82, 0.86, p.gold)
-    p.box(0.09, 0.004, 0.86, 1, p.dark, roof=False)
+        hands = [(0, 0.645), (0.05, 0.668), (0, 0.645), (-0.02, 0.6)]
+        p.curve([(0.179, u, z) if face == "right" else (u, 0.179, z) for u, z in hands], p.dark, 0.6)
+    p.box(0.165, 0.165, 0.73, 0.79, stone)                                           # the belfry
+    for face in ("right", "left"):
+        for u in (-0.08, 0, 0.08):
+            p.on(face, 0.166, arched(u - 0.025, u + 0.025, 0.74, 0.785), p.dark)
+    for x, y in ((-0.16, 0.16), (0.16, -0.16), (0.16, 0.16)):                       # pinnacles at the corners
+        p.mast(0.73, 0.84, 1.1, p.light, x=x, y=y)
+    p.box(0.175, 0.1, 0.79, 0.87, p.dark)
+    p.box(0.1, 0.09, 0.87, 0.9, p.gold)
+    p.box(0.09, 0.004, 0.9, 1, p.dark, roof=False)
 
 
 def liberty(p):
-    p.box(0.33, 0.3, 0, 0.1, p.dark)
-    p.box(0.17, 0.13, 0.1, 0.48, mix(p.base, "#ffffff", 0.1))
-    p.cone(0.13, 0.07, 0.48, 0.78, p.light)
-    p.mast(0.74, 0.94, 2.4, p.light, x=0.02, y=-0.05, x1=0.05, y1=-0.13)
-    p.cone(0.045, 0.045, 0.79, 0.86, p.light)
-    for d in (-0.09, -0.045, 0, 0.045, 0.09):
-        p.mast(0.85, 0.895, 0.7, p.light, y=d * 0.4, y1=d)
-    p.cone(0.035, 0.012, 0.93, 1, p.gold, x=0.05, y=-0.13)
+    stone = mix(p.base, "#000000", 0.3)
+    p.box(0.34, 0.32, 0, 0.06, stone)                                               # Fort Wood's walls
+    p.box(0.2, 0.18, 0.06, 0.3, mix(stone, "#ffffff", 0.2))                         # the pedestal
+    for face in ("right", "left"):
+        p.on(face, 0.19 if face == "right" else 0.19, rect(-0.07, 0.07, 0.1, 0.26), stone, 0.6)
+    p.box(0.19, 0.17, 0.3, 0.33, stone)
+    p.box(0.16, 0.14, 0.33, 0.44, mix(stone, "#ffffff", 0.25))
+    p.box(0.165, 0.165, 0.44, 0.46, stone)
+    p.cone(0.11, 0.075, 0.46, 0.79, p.light)                                       # the robe, copper gone green
+    p.ribs(0.11, 0.075, 0.47, 0.77, 5, mix(p.light, "#000000", 0.2), opacity=0.6)
+    p.box(0.03, 0.025, 0.6, 0.72, mix(p.light, "#ffffff", 0.2), 0.06, 0.05, x=-0.02, y=0.1)   # the tablet
+    p.mast(0.76, 0.93, 2.6, p.light, x=0.02, y=-0.05, x1=0.05, y1=-0.13)           # the raised arm
+    p.cone(0.045, 0.04, 0.79, 0.87, p.light)                                       # the head
+    for d in (-0.09, -0.045, 0, 0.045, 0.09):                                       # the crown's rays
+        p.mast(0.86, 0.91, 0.8, p.light, y=d * 0.4, y1=d * 1.1, x1=0.03)
+    p.cone(0.022, 0.03, 0.92, 0.95, p.light, x=0.05, y=-0.13)                       # the torch, and its flame
+    p.cone(0.03, 0.004, 0.95, 1, p.gold, x=0.05, y=-0.13, roof=False)
 
 
 def saturn_v(p):
-    white = "#e6edf3" if p.night else "#f6f8fa"
-    for x, y in ((0.16, 0), (0, 0.16)):
-        p.shape([p.at(x * 0.6, y * 0.6, 0.1), p.at(x * 1.5, y * 1.5, 0), p.at(x * 0.6, y * 0.6, 0)], p.dark)
-    p.cone(0.125, 0.125, 0, 0.38, white, roof=False)
-    p.cone(0.127, 0.127, 0.3, 0.35, "#24292f", roof=False)
+    white, black = ("#e6edf3" if p.night else "#f6f8fa"), "#24292f"
+    for x, y in ((-0.06, -0.06), (0.06, -0.06), (-0.06, 0.06), (0.06, 0.06)):     # the five F-1 engines
+        p.cone(0.03, 0.05, 0.04, 0, black, x=x, y=y, roof=False)
+    for x, y in ((0.16, 0), (0, 0.16), (-0.16, 0), (0, -0.16)):                     # the fins
+        p.shape([p.at(x * 0.7, y * 0.7, 0.12), p.at(x * 1.4, y * 1.4, 0.02), p.at(x * 1.4, y * 1.4, 0.05), p.at(x * 0.7, y * 0.7, 0.04)], p.dark)
+    p.cone(0.125, 0.125, 0.04, 0.38, white, roof=False)
+    p.shape([p.around(0, 0.126, 0.06, a) for a in (0, 0.5, 1.0)] + [p.around(0, 0.126, 0.2, a) for a in (1.0, 0.5, 0)], black)   # the roll pattern
+    p.shape([p.around(0, 0.126, 0.2, a) for a in (1.6, 2.1, 2.6)] + [p.around(0, 0.126, 0.34, a) for a in (2.6, 2.1, 1.6)], black)
+    p.cone(0.127, 0.127, 0.34, 0.38, black, roof=False)
     p.cone(0.125, 0.125, 0.38, 0.6, white, roof=False)
-    p.cone(0.127, 0.127, 0.4, 0.43, "#24292f", roof=False)
-    p.cone(0.125, 0.085, 0.6, 0.66, "#24292f", roof=False)
+    p.cone(0.127, 0.127, 0.4, 0.43, black, roof=False)
+    p.cone(0.125, 0.085, 0.6, 0.66, black, roof=False)
     p.cone(0.085, 0.085, 0.66, 0.78, white, roof=False)
+    p.cone(0.087, 0.087, 0.7, 0.72, black, roof=False)
     p.cone(0.085, 0.05, 0.78, 0.86, p.base, roof=False)
-    p.cone(0.05, 0.012, 0.86, 0.92, white, roof=False)
-    p.mast(0.92, 1, 1.2, white)
+    p.cone(0.05, 0.02, 0.86, 0.91, white, roof=False)
+    p.mast(0.91, 0.98, 1.2, black)                                                   # the escape tower
+    p.cone(0.012, 0.002, 0.98, 1, white, roof=False)
 
 
 def redwood(p):
-    p.cone(0.06, 0.035, 0, 0.5, "#8a4b2a" if p.night else "#a0522d", roof=False)
-    for i in range(7):
-        z = 0.3 + i * 0.1
-        p.cone(0.19 - i * 0.022, 0.03, z, z + 0.13 if i < 6 else 1, mix(p.t["tree"], "#000000", 0.18 - i * 0.03), roof=False)
+    """A coast redwood: a straight trunk bare at its foot, and clumps of foliage up to a narrow, ragged crown."""
+    bark, leaf = ("#8a4b2a" if p.night else "#a0522d"), p.t["tree"]
+    clumps = []
+    for i in range(13):
+        z, a = 0.36 + i * 0.05, i * 2.4
+        d, r = 0.07 * (1 - i / 16), 0.15 * (1 - i / 15) + 0.04
+        clumps.append((d * math.cos(a), d * math.sin(a), z, r))
+    back = [c for c in clumps if c[0] + c[1] < 0]
+    for x, y, z, r in back:
+        p.blob(x, y, z, r, mix(leaf, "#000000", 0.12), 0.08)
+    p.cone(0.065, 0.02, 0, 0.98, bark, roof=False)
+    p.ribs(0.065, 0.04, 0, 0.45, 3, mix(bark, "#000000", 0.3), opacity=0.6)
+    for x, y, z, r in clumps:
+        if (x, y, z, r) not in back:
+            p.blob(x, y, z, r, mix(leaf, "#ffffff", (z - 0.36) / 3), 0.08)
+    p.blob(0, 0, 0.98, 0.04, mix(leaf, "#ffffff", 0.2), 0.04)
 
 
 def entel(p):
-    p.box(0.3, 0.3, 0, 0.07, p.dark)
-    p.cone(0.1, 0.09, 0.07, 0.62)
-    for i in range(5):
+    p.box(0.3, 0.3, 0, 0.05, p.dark)
+    p.cone(0.15, 0.13, 0.05, 0.1, mix(p.base, "#ffffff", 0.1))
+    p.cone(0.1, 0.09, 0.1, 0.62)
+    p.ribs(0.1, 0.09, 0.1, 0.62, 3, p.light, opacity=0.4)
+    for i in range(5):                                                               # the rings of dishes
         z = 0.6 + i * 0.055
         p.cone(0.21, 0.21, z, z + 0.035, p.light if i % 2 else p.base)
+        if i % 2 == 0:
+            p.ribs(0.21, 0.21, z, z + 0.035, 7, p.dark, width=0.8, opacity=0.6)
     p.cone(0.11, 0.1, 0.87, 0.9)
     p.mast(0.9, 1, 1.4)
+    for z in (0.94, 0.97):
+        p.mast(z, z, 3, p.light, x=-0.03, y=0.03, x1=0.03, y1=-0.03)
 
 
 def london_eye(p):
-    n = 24
+    n = 32
     wheel = lambda r, i: p.at(0.46 * r * math.cos(2 * math.pi * i / n), -0.46 * r * math.cos(2 * math.pi * i / n), 0.54 + 0.46 * r * math.sin(2 * math.pi * i / n))      # noqa: E731
+    for x, y in ((-0.2, -0.05), (-0.05, -0.2)):                                       # the back stays
+        p.mast(0, 0.54, 0.6, p.dark, x=x, y=y, x1=0, y1=0)
     for i in range(0, n // 2):
         a, b = wheel(0.95, i), wheel(0.95, i + n // 2)
-        p.s.append(f'<line x1="{a[0]:.1f}" y1="{a[1]:.1f}" x2="{b[0]:.1f}" y2="{b[1]:.1f}" stroke="{p.light}" stroke-width=".5" stroke-opacity=".7"/>')
+        p.line(a, b, p.light, 0.4, 0.6)
     for i in range(n):
-        p.shape([wheel(1, i), wheel(1, i + 1), wheel(0.93, i + 1), wheel(0.93, i)], p.base)
-    for i in range(0, n, 2):
-        x, y = wheel(1.03, i)
-        p.s.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{max(0.9, p.h / 45):.1f}" fill="{p.light}"/>')
-    for x, y in ((0.3, 0.12), (0.12, 0.3)):
+        p.shape([wheel(1, i), wheel(1, i + 1), wheel(0.95, i + 1), wheel(0.95, i)], p.base)
+        p.shape([wheel(0.9, i), wheel(0.9, i + 1), wheel(0.88, i + 1), wheel(0.88, i)], p.base)
+        p.line(wheel(0.88, i), wheel(1, i), p.base, 0.4, 0.8)
+    for i in range(0, n, 1):                                                         # the 32 capsules, hanging outside the rim
+        x, y = wheel(1.045, i)
+        rx = max(1.0, p.h / 55)
+        p.s.append(f'<ellipse cx="{x:.1f}" cy="{y:.1f}" rx="{rx:.1f}" ry="{rx * 0.7:.1f}" fill="{p.green(p.light)}"/>')
+    hub = p.at(0, 0, 0.54)
+    p.s.append(f'<circle cx="{hub[0]:.1f}" cy="{hub[1]:.1f}" r="{max(1.2, p.h / 40):.1f}" fill="{p.green(p.dark)}"/>')
+    for x, y in ((0.3, 0.12), (0.12, 0.3)):                                          # the A-frame, on one side only
         p.mast(0, 0.54, 2.2, p.dark, x=x, y=y, x1=0, y1=0)
+    p.mast(0.18, 0.18, 1.2, p.dark, x=0.2, y=0.08, x1=0.08, y1=0.2)
 
 
 def pyramid(p):
     p.shape([p.at(0.47, -0.47, 0), p.at(0.47, 0.47, 0), p.at(0, 0, 1)], p.base)
     p.shape([p.at(-0.47, 0.47, 0), p.at(0.47, 0.47, 0), p.at(0, 0, 1)], mix(p.base, "#000000", 0.28))
-    for k in range(1, 9):
-        f = 1 - k / 9
-        a, b, c = p.at(0.47 * f, -0.47 * f, k / 9), p.at(0.47 * f, 0.47 * f, k / 9), p.at(-0.47 * f, 0.47 * f, k / 9)
+    for k in range(1, 12):                                                           # its courses of stone
+        f = 1 - k / 12
+        a, b, c = p.at(0.47 * f, -0.47 * f, k / 12), p.at(0.47 * f, 0.47 * f, k / 12), p.at(-0.47 * f, 0.47 * f, k / 12)
         p.s.append(f'<polyline points="{a[0]:.1f},{a[1]:.1f} {b[0]:.1f},{b[1]:.1f} {c[0]:.1f},{c[1]:.1f}" fill="none" stroke="{p.t["lines"]}" stroke-width=".8"/>')
+    p.line(p.at(0.47, 0.47, 0), p.at(0, 0, 1), mix(p.base, "#ffffff", 0.35), 0.7)
+    p.shape([p.at(0.47, 0.02, 0), p.at(0.47, 0.1, 0), p.at(0.4, 0.085, 0.07), p.at(0.4, 0.015, 0.07)], p.dark, 0.7)   # the entrance
+    p.shape([p.at(0.07, -0.07, 0.85), p.at(0.07, 0.07, 0.85), p.at(0, 0, 1)], mix(p.base, "#ffffff", 0.3))        # what is left of its casing
 
 
 def obelisk(p):
-    p.box(0.1, 0.07, 0, 0.9, p.light)
-    p.box(0.07, 0.004, 0.9, 1, p.light, roof=False)
+    ring = [(0.36 * math.cos(2 * math.pi * i / 10), 0.36 * math.sin(2 * math.pi * i / 10)) for i in range(10)]
+
+    def flag(x, y):                                                                  # the circle of flags at its foot
+        p.mast(0, 0.11, 0.6, p.dark, x=x, y=y)
+        p.shape([p.at(x, y, 0.11), p.at(x + 0.06, y - 0.06, 0.105), p.at(x + 0.06, y - 0.06, 0.08), p.at(x, y, 0.085)], p.light)
+    for x, y in sorted(ring, key=lambda q: q[0] + q[1]):
+        if x + y < 0:
+            flag(x, y)
+    p.box(0.1, 0.09, 0, 0.3, mix(p.light, "#ffffff", 0.18))                          # its marble changes colour a third of the way up
+    p.box(0.09, 0.07, 0.3, 0.9, p.light, roof=False)
+    for u in (-0.03, 0.03):
+        p.on("right", 0.071, rect(u - 0.012, u + 0.012, 0.86, 0.875), p.dark)
+    p.box(0.07, 0.004, 0.9, 1, mix(p.light, "#ffffff", 0.1), roof=False)
+    for x, y in sorted(ring, key=lambda q: q[0] + q[1]):
+        if x + y >= 0:
+            flag(x, y)
 
 
 def space_needle(p):
-    for x, y in ((-0.17, 0.02), (0.02, -0.17), (0.13, 0.13)):
-        p.mast(0, 0.55, 2.2, p.base, x=x, y=y, x1=x * 0.25, y1=y * 0.25)
-        p.mast(0.55, 0.8, 2.2, p.base, x=x * 0.25, y=y * 0.25, x1=x * 0.7, y1=y * 0.7)
-    p.cone(0.03, 0.03, 0, 0.8, p.dark)
-    p.cone(0.1, 0.27, 0.77, 0.82, roof=False)
-    p.cone(0.27, 0.25, 0.82, 0.84, p.light)
-    p.cone(0.2, 0.05, 0.85, 0.9, p.light)
+    for x, y in ((-0.17, 0.02), (0.02, -0.17), (0.13, 0.13)):                          # three pairs of legs, pinched at the waist
+        for d in (-0.03, 0.03):
+            ox, oy = d * y / 0.17, -d * x / 0.17
+            p.mast(0, 0.5, 1.6, p.base, x=x + ox, y=y + oy, x1=x * 0.25 + ox * 0.5, y1=y * 0.25 + oy * 0.5)
+            p.mast(0.5, 0.78, 1.6, p.base, x=x * 0.25 + ox * 0.5, y=y * 0.25 + oy * 0.5, x1=x * 0.75 + ox, y1=y * 0.75 + oy)
+    p.cone(0.035, 0.035, 0, 0.8, p.dark)
+    p.cone(0.14, 0.14, 0.16, 0.175, p.light, roof=False)                               # the halo
+    p.cone(0.1, 0.27, 0.76, 0.81, roof=False)
+    p.ribs(0.1, 0.27, 0.76, 0.81, 8, p.dark, opacity=0.5)
+    p.cone(0.27, 0.27, 0.81, 0.835, p.t["window"] if p.night else p.dark, roof=False)   # the restaurant's glass
+    p.ribs(0.27, 0.27, 0.81, 0.835, 9, p.light, opacity=0.6)
+    p.cone(0.28, 0.25, 0.835, 0.85, p.light)
+    p.cone(0.2, 0.06, 0.85, 0.9, mix(p.light, "#ffffff", 0.15))
     p.mast(0.9, 1, 1.5)
 
 
 def gateway(p):
-    n, half = 22, 0.48
+    """A steel arch with a triangular section: a lit face and a shaded one, narrowing towards the top."""
+    n, half = 26, 0.48
     curve = [(-half + 2 * half * i / n, 1 - (math.cosh(3 * (2 * i / n - 1)) - 1) / (math.cosh(3) - 1)) for i in range(n + 1)]
     outer = [p.at(u * 0.7, -u * 0.7, z) for u, z in curve]
+    mid = [p.at(u * 0.64, -u * 0.64, z * 0.965) for u, z in curve]
     inner = [p.at(u * 0.58, -u * 0.58, z * 0.93) for u, z in curve]
-    p.shape(outer + inner[::-1], p.light)
+    p.shape(outer + mid[::-1], mix(p.light, "#ffffff", 0.25))
+    p.shape(mid + inner[::-1], p.light)
     p.shape([(x + 2, y + 1) for x, y in inner] + inner[::-1], p.dark)
+    p.curve([(u * 0.7, -u * 0.7, z) for u, z in curve], "#ffffff", 0.5, 0.6)
 
 
 def golden_gate(p):
+    """A tower of the Golden Gate: two legs that step in as they rise, joined by Art Deco portals, with the deck going
+    through and the main cables hanging away on both sides."""
     red = "#c0452c" if p.night else "#d1492e"
-    p.box(0.1, 0.1, 0, 0.06, p.dark, 0.36, 0.36)
-    p.box(0.07, 0.045, 0.06, 1, red, 0.07, 0.045, y=-0.25)
-    for z0, z1 in ((0.28, 0.33), (0.5, 0.56), (0.7, 0.76), (0.88, 0.95)):
-        p.box(0.04, 0.04, z0, z1, red, 0.22, 0.22)
-    p.box(0.07, 0.045, 0.06, 1, red, 0.07, 0.045, y=0.25)
+    cable = mix(red, "#000000", 0.15)
+
+    def cables(y):
+        for side in (-1, 1):
+            p.curve([(side * 0.5 * f, y, 0.97 - 0.62 * (1 - (1 - f) ** 2)) for f in (0, 0.25, 0.5, 0.75, 1)], cable, 1.1)
+            for f in (0.25, 0.5, 0.75):
+                p.mast(0.32, 0.97 - 0.62 * (1 - (1 - f) ** 2), 0.4, cable, x=side * 0.5 * f, y=y)
+
+    def leg(y):
+        for z0, z1, a in ((0.06, 0.3, 0.07), (0.3, 0.52, 0.062), (0.52, 0.72, 0.054), (0.72, 0.97, 0.046)):
+            p.box(a, a, z0, z1, red, a * 0.75, a * 0.75, y=y)
+            p.on("right", a + 0.001, rect(y - a * 0.3, y + a * 0.3, z0 + 0.02, z1 - 0.03), mix(red, "#000000", 0.3), 0.6)
+        p.box(0.05, 0.04, 0.97, 1, red, 0.04, 0.03, y=y)
+    p.box(0.12, 0.1, 0, 0.06, mix(p.base, "#000000", 0.3), 0.36, 0.34)              # the pier
+    cables(-0.24)
+    leg(-0.24)
+    p.box(0.5, 0.5, 0.3, 0.33, mix(red, "#000000", 0.2), 0.2, 0.2)                   # the deck
+    for z0, z1 in ((0.46, 0.51), (0.66, 0.71), (0.86, 0.93)):                        # the portals, with their recessed panels
+        p.box(0.035, 0.035, z0, z1, red, 0.2, 0.2)
+        for u in (-0.1, 0, 0.1):
+            p.on("right", 0.036, rect(u - 0.03, u + 0.03, z0 + 0.012, z1 - 0.012), mix(red, "#000000", 0.35))
+    leg(0.24)
+    cables(0.24)
 
 
 def eiffel(p):
     def r(z):
         return 0.43 * (1 - z) ** 2.6 + 0.02
+    lattice = mix(p.base, "#ffffff", 0.35)
 
     def legs(z0, z1, n):
         for i in range(n):
@@ -320,28 +564,40 @@ def eiffel(p):
                 P = lambda dx, dy, z, q: p.at(sx * q + dx, sy * q + dy, z)      # noqa: E731,B023
                 p.shape([P(wa / 2, -wa / 2, a, qa), P(wa / 2, wa / 2, a, qa), P(wb / 2, wb / 2, b, qb), P(wb / 2, -wb / 2, b, qb)], p.base)
                 p.shape([P(-wa / 2, wa / 2, a, qa), P(wa / 2, wa / 2, a, qa), P(wb / 2, wb / 2, b, qb), P(-wb / 2, wb / 2, b, qb)], mix(p.base, "#000000", 0.25))
+                p.line(P(wa / 2, -wa / 2, a, qa), P(wb / 2, wb / 2, b, qb), lattice, 0.4, 0.7)      # its lattice
+                p.line(P(wa / 2, wa / 2, a, qa), P(wb / 2, -wb / 2, b, qb), lattice, 0.4, 0.7)
     legs(0, 0.17, 3)
+    for face in ("right", "left"):                                                    # the great arches between the legs
+        pts = []
+        for i in range(13):
+            u = (i - 6) / 6
+            z = 0.025 + 0.13 * (1 - u * u) ** 0.6
+            q = r(z) * 0.97
+            pts.append((q, u * q * 0.62, z) if face == "right" else (u * q * 0.62, q, z))
+        p.curve(pts, p.base if face == "right" else mix(p.base, "#000000", 0.25), 1.6)
     p.box(r(0.17) + 0.03, r(0.2) + 0.03, 0.17, 0.2, p.light)
     legs(0.2, 0.35, 3)
     p.box(r(0.35) + 0.025, r(0.38) + 0.025, 0.35, 0.375, p.light)
     for i in range(8):
         a, b = 0.375 + 0.505 * i / 8, 0.375 + 0.505 * (i + 1) / 8
-        p.box(r(a), r(b), a, b, roof=False)
+        p.box(r(a), r(b), a, b, roof=False, edge=False)
+        p.on("right", r(a), [(-r(a), a), (r(b), b), (r(b) * 0.8, b), (-r(a) * 0.8, a)], lattice, 0.5)
     p.box(0.045, 0.045, 0.88, 0.91, p.light)
     p.box(0.03, 0.02, 0.91, 0.94)
     p.mast(0.94, 1, 1.3)
 
 
 def empire_state(p):
-    for a, z0, z1, rows in ((0.36, 0, 0.1, 2), (0.27, 0.1, 0.3, 4), (0.22, 0.3, 0.66, 8), (0.17, 0.66, 0.8, 3)):
+    steps = ((0.37, 0, 0.08, 2), (0.31, 0.08, 0.13, 1), (0.27, 0.13, 0.28, 3), (0.24, 0.28, 0.33, 1), (0.22, 0.33, 0.66, 7),
+             (0.19, 0.66, 0.71, 1), (0.17, 0.71, 0.8, 2))
+    for a, z0, z1, rows in steps:
         p.box(a, a, z0, z1)
-        p.lights(a, a, z0, z1, rows)
-        if not p.night:
-            for u in (-0.4, 0, 0.4):
-                p.on("right", a, [(a * u - 0.012, z0), (a * u + 0.012, z0), (a * u + 0.012, z1), (a * u - 0.012, z1)], p.light, 0.5)
-    p.box(0.1, 0.09, 0.8, 0.84, p.light)
-    p.cone(0.055, 0.04, 0.84, 0.88, p.light)
-    p.mast(0.88, 1, 1.6)
+        p.lights(a, a, z0, z1, rows, 5 if a > 0.25 else 3)
+    p.box(0.1, 0.09, 0.8, 0.84, p.light)                                             # the crown, the mooring mast and the antenna
+    p.lights(0.1, 0.09, 0.8, 0.84, 1, 3)
+    p.cone(0.06, 0.045, 0.84, 0.88, p.light)
+    p.cone(0.03, 0.02, 0.88, 0.91, p.light)
+    p.mast(0.91, 1, 1.6)
 
 
 def taipei(p):
@@ -352,19 +608,26 @@ def taipei(p):
         p.box(0.155, 0.205, z0, z0 + 0.07)
         p.lights(0.155, 0.2, z0, z0 + 0.07, 1)
         p.box(0.21, 0.21, z0 + 0.066, z0 + 0.075, p.light)
+        for x, y in ((0.205, 0.205),):                                                # the ruyi on its corners
+            p.mast(z0 + 0.06, z0 + 0.09, 1.1, p.light, x=x, y=y, x1=x * 1.12, y1=y * 1.12)
+    for face in ("right", "left"):                                                    # the coins at its foot
+        p.on(face, 0.2 + 0.001 if face == "right" else 0.2, [(0.06 * math.cos(a * math.pi / 6), 0.2 + 0.03 * math.sin(a * math.pi / 6)) for a in range(12)], p.light, 0.7)
     p.box(0.12, 0.1, 0.83, 0.88)
     p.box(0.06, 0.05, 0.88, 0.92, p.light)
     p.mast(0.92, 1, 1.6)
 
 
 def cn_tower(p):
-    p.cone(0.19, 0.075, 0, 0.18, roof=False)
-    p.cone(0.075, 0.05, 0.18, 0.62, roof=False)
-    p.cone(0.07, 0.19, 0.6, 0.625, p.dark, roof=False)
-    p.cone(0.19, 0.19, 0.625, 0.645, p.light, roof=False)
+    p.cone(0.15, 0.075, 0, 0.16, roof=False)                                         # its flared foot
+    p.ribs(0.15, 0.075, 0, 0.16, 3, p.dark, opacity=0.5)
+    p.cone(0.075, 0.05, 0.16, 0.62, roof=False)
+    p.ribs(0.075, 0.05, 0.16, 0.62, 2, p.light, opacity=0.5)
+    p.cone(0.07, 0.19, 0.6, 0.625, p.dark, roof=False)                               # the main pod
+    p.cone(0.19, 0.19, 0.625, 0.645, p.t["window"] if p.night else p.light, roof=False)
+    p.ribs(0.19, 0.19, 0.625, 0.645, 9, p.dark, opacity=0.5)
     p.cone(0.19, 0.1, 0.645, 0.67, p.light)
     p.cone(0.045, 0.035, 0.67, 0.8, roof=False)
-    p.cone(0.06, 0.06, 0.8, 0.815, p.light)
+    p.cone(0.06, 0.06, 0.8, 0.815, p.light)                                          # the SkyPod
     p.mast(0.815, 1, 1.8)
 
 
@@ -375,6 +638,8 @@ def shanghai(p):
         p.cone(0.28 - 0.12 * a, 0.28 - 0.12 * b, a * 0.97, b * 0.97, roof=i == n - 1)
         if p.night:
             p.cone(0.281 - 0.12 * a, 0.281 - 0.12 * a, a * 0.97 + 0.012, a * 0.97 + 0.024, p.t["window"], roof=False)
+        elif i % 2 == 1:   # the sky lobbies between its zones
+            p.cone(0.281 - 0.12 * b, 0.281 - 0.12 * b, b * 0.97 - 0.008, b * 0.97, p.light, roof=False)
     notch = [(0.8 - 1.5 * i / 20, i / 20) for i in range(21)]
     for (u0, z0), (u1, z1) in zip(notch, notch[1:]):
         r0, r1 = 0.28 - 0.12 * z0, 0.28 - 0.12 * z1
@@ -391,8 +656,11 @@ def burj(p):
         if p.night:
             for i in range(1, int(z1 / 0.045)):
                 p.cone(r + 0.001, r + 0.001, i * 0.045, i * 0.045 + 0.008, p.t["window"], x=x, y=y, roof=False)
+        else:
+            p.ribs(r, r, 0, z1, 2, p.light, x=x, y=y, opacity=0.45)
     for r, z0, z1 in ((0.1, 0.54, 0.63), (0.078, 0.63, 0.71), (0.055, 0.71, 0.78), (0.032, 0.78, 0.85)):
         p.cone(r, r, z0, z1)
+        p.ribs(r, r, z0, z1, 2, p.light, opacity=0.45)
     p.mast(0.85, 1, 1.8)
 
 
