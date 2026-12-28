@@ -311,9 +311,12 @@ def folded_cells(days, gap=1):
     return cells, per, bands * 7 + gap * (bands - 1)
 
 
-def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar", mono=False):
+def city(days, e, today, t, css, meters=False, power=0.8, layout="calendar", mono=False, months=6):
     if mono:
         t = dict(t, mono=True, trunk=mix(t["tree"], "#000000", 0.45))
+    if layout == "months":  # a town with a neighbourhood for each month (months.py)
+        import months as town
+        return town.draw(days, e, today, t, css, meters, power, months)
     skyline = layout in ("skyline", "folded")  # both fit a square-ish plot in the card
     hero = meters and skyline  # the landmarks are the point: the figures go in a row on top, and the city gets the card
     width, height = 860, 600 if hero else 520 if meters else 470
@@ -530,13 +533,15 @@ def main():
     ap.add_argument("--out", default=".", help="folder for city-light.svg and city-dark.svg")
     ap.add_argument("--timezone", default="UTC", help='IANA time zone that decides what "today" is, e.g. America/Santiago')
     ap.add_argument("--meters", action="store_true", help="one contribution is one meter: each day is the real landmark closest to that height")
-    ap.add_argument("--layout", choices=("calendar", "folded", "skyline"), default="calendar",
-                    help="calendar: weeks by weekdays, like GitHub's (default); folded: the same calendar wrapped into bands, so the plot is square; skyline: a square plot, tallest days at the back")
+    ap.add_argument("--layout", choices=("calendar", "folded", "skyline", "months"), default="calendar",
+                    help="calendar: weeks by weekdays, like GitHub's (default); folded: the same calendar wrapped into bands, so the plot is square; skyline: a square plot, tallest days at the back; months: a town with a neighbourhood for each month")
+    ap.add_argument("--months", type=int, default=6, help="with --layout months: how many months, this one included (default: 6, at most 12)")
     ap.add_argument("--mono", action="store_true", help="every landmark in the calendar's greens, as light or dark as its real colours")
     ap.add_argument("--power", type=float, default=0.8, help=argparse.SUPPRESS)
     ap.add_argument("--data", help="draw from a JSON file of [date, count] pairs instead of calling GitHub (for tests)")
     ap.add_argument("--sheet", action="store_true", help="only draw every landmark side by side: landmarks-light.svg and landmarks-dark.svg")
     a = ap.parse_args()
+    a.months = max(1, min(12, a.months))  # GitHub gives at most a year at a time
 
     if a.sheet:
         for name in THEMES:
@@ -557,14 +562,20 @@ def main():
         if not a.user:
             sys.exit("Set --user (or GITHUB_USER)")
         start = today - dt.timedelta(days=a.days - 1)
+        if a.layout == "months":  # whole months, from the first day of the oldest one
+            import months as town
+            start = town.months_back(today, a.months)[0]
         days = [d for d in fetch_calendar(token, a.user, start, today) if start <= d[0] <= today]
+    if a.layout == "months":
+        import months as town
+        days = [d for d in days if d[0] >= town.months_back(today, a.months)[0]]
     e = summary(days)
     css = font_css()
     os.makedirs(a.out, exist_ok=True)
     for name, theme in THEMES.items():
         path = os.path.join(a.out, f"city-{name}.svg")
         with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(city(days, e, today, theme, css, a.meters, a.power, a.layout, a.mono))
+            f.write(city(days, e, today, theme, css, a.meters, a.power, a.layout, a.mono, a.months))
         print(f"{path}: {os.path.getsize(path) // 1024} KB")
     print(f"{len(days)} days, {e['total']} contributions, best streak {e['best_streak']}, "
           f"most in a day {e['best']} on {e['best_date']}")

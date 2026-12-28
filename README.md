@@ -16,10 +16,11 @@ Your GitHub contributions as an isometric 3D city. Every day is a building, as t
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="examples/meters-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="examples/meters-light.svg">
-    <img src="examples/meters-light.svg" alt="The same idea in meters, folded: each day is a real landmark on its own lot, from a moai to Taipei 101">
+    <img src="examples/meters-light.svg" alt="Six months in meters, as a town: a neighbourhood for each month from July to December, with streets between the weeks, parks and ponds on the quiet days, and real landmarks up to Taipei 101 on the busy ones">
   </picture>
 </p>
 
+- **A town of months:** with `layout: months`, each month is a neighbourhood laid out like a page of a wall calendar: a street of seven lots for each week, Sunday to Saturday, and the month's name with its total on a square at its entrance. Avenues run between the months. Time goes left to right and away from you, so this month's towers stand at the back and hide nothing. Today has a crane, and the rest of the month is marked out, waiting. `months` says how many (6 by default, up to 12).
 - **A city with light:** in meters, every landmark casts its shadow and the far ones fade a little into the air. With `layout: folded` or `skyline`, the figures go in a row on top so the city gets the whole card, each day stands on its own lot with streets between them, and the rest of the week is marked out, waiting. At night the street lamps come on, and there are stars.
 - **All green:** with `mono: true`, every landmark is drawn in the calendar's greens, as light or dark as its real colours.
 - **Folded:** with `layout: folded`, the calendar wraps into bands of weeks, with a street between them and the months along each band, so it fills the card.
@@ -27,7 +28,7 @@ Your GitHub contributions as an isometric 3D city. Every day is a building, as t
 - **Light and dark:** by day the city is plain; at night the windows light up. GitHub shows the one that matches each visitor's theme.
 - **Stable:** each building's shape comes from its date, so the city keeps its look and only grows.
 - **Private work counts:** the numbers include private contributions if your profile shows them. No repository name is ever read.
-- **No dependencies:** two Python files with the standard library. The fonts (Bricolage Grotesque and Inter) are embedded, so the image looks the same everywhere.
+- **No dependencies:** three Python files with the standard library. The fonts (Bricolage Grotesque and Inter) are embedded, so the image looks the same everywhere.
 
 ## Use it on your profile
 
@@ -77,6 +78,9 @@ To count private contributions, turn on *Include private contributions on my pro
 | `days` | `100` | How many days |
 | `out` | `.` | Folder for the two images |
 | `meters` | `false` | `true` draws real landmarks, one meter per contribution |
+| `layout` | `calendar` | `calendar`, `folded`, `skyline` or `months` |
+| `months` | `6` | With `layout: months`, how many whole months (1 to 12) |
+| `mono` | `false` | `true` draws every landmark in the calendar's greens |
 | `timezone` | `UTC` | Decides what "today" is |
 
 ## The landmarks

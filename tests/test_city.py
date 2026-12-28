@@ -167,6 +167,61 @@ class LandmarkTest(unittest.TestCase):
         self.assertNotIn("cc-sheen", city.city(days, e, days[-1][0], city.THEMES["light"], ""))
 
 
+class MonthsTest(unittest.TestCase):
+    def test_a_wall_calendar_for_each_month(self):
+        import months
+        town = months.Town(dt.date(2026, 4, 10), 6)
+        self.assertEqual(town.firsts[0], dt.date(2025, 11, 1))
+        day, lots = town.firsts[0], {}
+        while day <= dt.date(2026, 4, 30):
+            lots[day] = town.lot(day)
+            day += dt.timedelta(days=1)
+        self.assertEqual(len(set(lots.values())), len(lots))                 # one lot per day
+        for d, (x, y) in lots.items():
+            nxt = d + dt.timedelta(days=1)
+            if nxt in lots and nxt.month == d.month:
+                if d.weekday() != 5:                                          # Sunday to Saturday along the street
+                    self.assertEqual(lots[nxt], (x + 1, y))
+                else:                                                         # the next week is the next street, in front
+                    self.assertGreater(lots[nxt][1], y)
+        # Time goes left to right and away from you: November is in front on the left, April at the back on the right.
+        nov, apr = lots[dt.date(2025, 11, 15)], lots[dt.date(2026, 4, 15)]
+        self.assertGreater(nov[1], apr[1])
+        self.assertLess(nov[0], apr[0])
+        for i in range(6):                                                    # each square is in front of its month
+            x0, y0, x1, _ = town.square(i)
+            ys = [y for d, (x, y) in lots.items() if (d.year, d.month) == (town.firsts[i].year, town.firsts[i].month)]
+            self.assertGreater(y0, max(ys) + 1)
+
+    def test_renders_months_today_and_what_is_to_come(self):
+        with tempfile.TemporaryDirectory() as out:
+            subprocess.run([sys.executable, os.path.join(os.path.dirname(HERE), "city.py"), "--meters", "--layout", "months",
+                            "--months", "4", "--data", os.path.join(HERE, "sample.json"), "--out", out], check=True, capture_output=True)
+            files = {}
+            for name in ("city-light.svg", "city-dark.svg"):
+                with open(os.path.join(out, name), encoding="utf-8") as f:
+                    files[name] = f.read()
+        totals = {}
+        for d, c in sample():
+            totals[d.month] = totals.get(d.month, 0) + c
+        for svg in files.values():
+            self.assertIn("My last 4 months on GitHub", svg)
+            self.assertIn("120 in a day · Apr 1", svg)
+            for month, name in ((1, "January 2026"), (2, "February"), (3, "March"), (4, "April")):
+                self.assertIn(f">{name}</text>", svg)
+                self.assertIn(f">{city.thousands(totals[month])}</text>", svg)
+            self.assertIn(">today</text>", svg)
+            self.assertEqual(svg.count("stroke-dasharray"), 20)               # April 11 to 30, waiting
+        self.assertNotEqual(files["city-light.svg"], files["city-dark.svg"])
+
+    def test_without_meters(self):
+        days = sample()
+        e = city.summary(days)
+        svg = city.city(days, e, days[-1][0], city.THEMES["dark"], "", layout="months", months=4)
+        self.assertIn("120 in a day · Apr 1", svg)
+        self.assertNotIn("cc-sheen", svg)
+
+
 class UnchangedTest(unittest.TestCase):
     """People use this action with @v1: without a new option, their city must not change by one byte. These are the
     fingerprints of each layout as it was released (calendar in v1.0, folded and skyline in v1.3), without meters."""

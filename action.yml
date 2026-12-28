@@ -21,8 +21,11 @@ inputs:
     description: "true to draw real landmarks: one contribution is one meter, and each day is the landmark closest to that height."
     default: "false"
   layout:
-    description: "calendar: weeks by weekdays, like GitHub's. folded: the same calendar wrapped into bands, with the months, so the plot is square. skyline: a square plot with the tallest days at the back."
+    description: "calendar: weeks by weekdays, like GitHub's. folded: the same calendar wrapped into bands, with the months, so the plot is square. skyline: a square plot with the tallest days at the back. months: a town with a neighbourhood for each month, laid out like a wall calendar, with streets and avenues (uses months, not days)."
     default: "calendar"
+  months:
+    description: "With layout: months, how many whole months to draw, this one included (1 to 12)."
+    default: "6"
   mono:
     description: "true to draw every landmark in the calendar's greens, as light or dark as its real colours."
     default: "false"
@@ -33,7 +36,7 @@ runs:
   using: composite
   steps:
     - shell: bash
-      run: python3 "$GITHUB_ACTION_PATH/city.py" --user "$CITY_USER" --days "$CITY_DAYS" --out "$CITY_OUT" --timezone "$CITY_TZ" --layout "$CITY_LAYOUT" $([ "$CITY_METERS" = true ] && echo --meters) $([ "$CITY_MONO" = true ] && echo --mono)
+      run: python3 "$GITHUB_ACTION_PATH/city.py" --user "$CITY_USER" --days "$CITY_DAYS" --out "$CITY_OUT" --timezone "$CITY_TZ" --layout "$CITY_LAYOUT" --months "$CITY_MONTHS" $([ "$CITY_METERS" = true ] && echo --meters) $([ "$CITY_MONO" = true ] && echo --mono)
       env:
         GITHUB_TOKEN: ${{ inputs.token }}
         CITY_USER: ${{ inputs.user }}
@@ -43,3 +46,4 @@ runs:
         CITY_METERS: ${{ inputs.meters }}
         CITY_LAYOUT: ${{ inputs.layout }}
         CITY_MONO: ${{ inputs.mono }}
+        CITY_MONTHS: ${{ inputs.months }}
