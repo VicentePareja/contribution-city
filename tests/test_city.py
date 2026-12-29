@@ -3,6 +3,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -78,7 +79,14 @@ class LandmarksTest(unittest.TestCase):
                 if not m[2]:
                     continue
                 parts, tip = landmarks.draw(m, iso.p, 0, 0, 120, theme["greens"][2], theme)
-                points = [tuple(map(float, q.split(","))) for s in parts if "polygon" in s for q in s.split('points="')[1].split('"')[0].split()]
+                points = []
+                for s in parts:                                                      # polygons, paths and ellipses alike
+                    if "points=" in s:
+                        points += [tuple(map(float, q.split(","))) for q in s.split('points="')[1].split('"')[0].split()]
+                    elif " d=" in s:
+                        points += [(float(x), float(y)) for x, y in re.findall(r"[ML](-?[\d.]+) (-?[\d.]+)", s)]
+                    elif "cx=" in s:
+                        points.append(tuple(float(re.search(k + r'="(-?[\d.]+)"', s).group(1)) for k in ("cx", "cy")))
                 self.assertTrue(points, m[1])
                 self.assertLess(max(abs(x) for x, _ in points), 46 * 0.62, m[1])      # half a cell, and a bit
                 self.assertLess(abs(min(y for _, y in points) - (23 / 2 - 120)), 30, m[1])   # it reaches its height
@@ -140,12 +148,17 @@ class MonoTest(unittest.TestCase):
     def test_only_greens(self):
         theme = dict(city.THEMES["light"], mono=True)
         pen = landmarks.Pen(city.Iso(46).p, 0, 0, 100, theme["greens"][2], theme)
-        for color in ("#d1492e", "#bf8700", "#ffffff", "#24292f", "#f6f8fa"):
-            r, g, b = (int(pen.green(color)[i:i + 2], 16) for i in (1, 3, 5))
+        light = lambda c: sum(int(c[i:i + 2], 16) for i in (1, 3, 5))      # noqa: E731
+        for color in ("#d1492e", "#bf8700", "#ffffff", "#24292f", "#f6f8fa", 0, 0.3, 0.7, 1):
+            r, g, b = (int(pen.ink(color)[i:i + 2], 16) for i in (1, 3, 5))
             self.assertGreater(g, max(r, b), color)
-        self.assertGreater(sum(int(pen.green("#ffffff")[i:i + 2], 16) for i in (1, 3, 5)),
-                           sum(int(pen.green("#24292f")[i:i + 2], 16) for i in (1, 3, 5)))   # light stays light
-        self.assertEqual(pen.green("#2ea043"), "#2ea043")                                      # greens stay
+        self.assertGreater(light(pen.ink("#ffffff")), light(pen.ink("#24292f")))               # light stays light
+        tones = [light(pen.ink(v / 10)) for v in range(11)]
+        self.assertEqual(tones, sorted(tones))                                                 # and the scale goes from dark to light
+
+    def test_real_colours_without_it(self):
+        pen = landmarks.Pen(city.Iso(46).p, 0, 0, 100, city.THEMES["light"]["greens"][2], city.THEMES["light"])
+        self.assertEqual(pen.ink("#d1492e"), "#d1492e")
 
 
 class LandmarkTest(unittest.TestCase):

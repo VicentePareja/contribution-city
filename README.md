@@ -85,7 +85,7 @@ To count private contributions, turn on *Include private contributions on my pro
 
 ## The landmarks
 
-Each day is the landmark closest in height to its contributions. On small days, which are many, the date picks among the ones that are about as close. Heights are to the tip, from each one's article in the English Wikipedia. The picture lifts the small ones a little (height to the power of 0.8), or a moai next to the Burj Khalifa would be a dot.
+Each day is the landmark closest in height to its contributions. On small days, which are many, the date picks among the ones that are about as close. Heights are to the tip, from each one's article in the English Wikipedia. Each one is drawn after photos of the real thing. The picture lifts the small ones a little (height to the power of 0.8, or 0.7 in a town of months), or a moai next to the Burj Khalifa would be a dot.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="examples/landmarks-dark.svg">

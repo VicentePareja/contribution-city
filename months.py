@@ -16,6 +16,7 @@ import landmarks
 
 LOT, STREET, AVENUE, RING, SQUARE, WALK, EDGE = 1.0, 0.62, 1.3, 0.9, 1.05, 0.1, 0.8   # in cells
 LIFT = 1.8                                                                             # the kerb, in pixels
+TALL, LIFTED = 180, 0.7      # in meters: how tall the tallest is, in pixels, and how much the small ones are lifted (1 is a true scale)
 MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
                "November", "December"]
 
@@ -597,7 +598,7 @@ def draw(days, e, today, t, css, meters, power, n=6):
         parts = []
         if meters:
             m, _, how, _ = real[d]
-            h = max(9, 210 * (m / top) ** power)
+            h = max(9, TALL * (m / top) ** LIFTED)
             base = t["greens"][min(3, int(4 * (c / peak) ** 0.5))]
             if how:
                 if h > 40:  # a plaza under the big ones
@@ -630,7 +631,7 @@ def draw(days, e, today, t, css, meters, power, n=6):
         c = counts.get(today, 0)
         h_today = 0
         if c and meters:
-            h_today = max(9, 210 * (real[today][0] / top) ** power)
+            h_today = max(9, TALL * (real[today][0] / top) ** LIFTED)
         elif c:
             h_today = 6 + (165 * 0.82 - 6) * (c / peak) ** 0.8
         parts, today_tag = crane(Q, gx + 0.14, gy + 0.14, max(56, h_today + 26), pal["steel"], night)
