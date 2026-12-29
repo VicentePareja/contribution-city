@@ -96,9 +96,9 @@ class Pen:
         if tall * self.h > 30:
             self.s.append(f'<polygon points="{" ".join(f"{x:.1f},{y:.1f}" for x, y in points)}" fill="url(#cc-sheen)"/>')
 
-    def line(self, a, b, color, width=0.6, opacity=None):
-        """A straight stroke between two points already on screen."""
-        extra = f' stroke-opacity="{opacity}"' if opacity else ""
+    def line(self, a, b, color, width=0.6, opacity=None, dash=None):
+        """A straight stroke between two points already on screen; `dash` breaks it, as lit windows in a column."""
+        extra = (f' stroke-opacity="{opacity}"' if opacity else "") + (f' stroke-dasharray="{dash}"' if dash else "")
         self.s.append(f'<line x1="{a[0]:.1f}" y1="{a[1]:.1f}" x2="{b[0]:.1f}" y2="{b[1]:.1f}" stroke="{self.green(color)}" stroke-width="{width}" stroke-linecap="round"{extra}/>')
 
     def curve(self, points, color, width=0.8, opacity=None, cast=False):
@@ -124,6 +124,32 @@ class Pen:
             self.line(A(a0, b0, z0), A(a1, b1, z1), mix(c, "#ffffff", 0.35), 0.5, 0.8)
         if roof and a1 > 0.01:
             self.shape([A(-a1, -b1, z1), A(a1, -b1, z1), A(a1, b1, z1), A(-a1, b1, z1)], mix(c, "#ffffff", 0.22))
+
+    def prism(self, plan, z0, z1, color=None, roof=True):
+        """A straight prism over a convex plan, [(x, y)] in cells from the centre. Each face we see is shaded by where it
+        looks: lit when it looks right, in shade when it looks left, as with the two faces of a box. Returns the faces we
+        see, as (one end, the other end, how far it looks left: 0 to 1)."""
+        c = color or self.base
+        cx, cy = sum(x for x, _ in plan) / len(plan), sum(y for _, y in plan) / len(plan)
+        self.cast([(x, y, z) for x, y in plan for z in (z0, z1)])
+        seen = []
+        for (xa, ya), (xb, yb) in zip(plan, plan[1:] + plan[:1]):
+            nx, ny = yb - ya, xa - xb
+            if nx * ((xa + xb) / 2 - cx) + ny * ((ya + yb) / 2 - cy) < 0:
+                nx, ny = -nx, -ny
+            if nx + ny <= 1e-9:
+                continue
+            left = math.atan2(ny, nx) / (math.pi / 2)
+            shade = mix(c, "#000000", 0.25 * min(1.3, left)) if left >= 0 else mix(c, "#ffffff", min(0.12, -left * 0.25))
+            self.shape([self.at(xa, ya, z0), self.at(xb, yb, z0), self.at(xb, yb, z1), self.at(xa, ya, z1)], shade)
+            seen.append(((xa, ya), (xb, yb), left))
+        if roof:
+            self.shape([self.at(x, y, z1) for x, y in plan], mix(c, "#ffffff", 0.22))
+        return seen
+
+    def detail(self, length, every=3.0, low=3, high=40):
+        """How many lines fit along `length` cells on screen, one every `every` pixels: a small drawing gets fewer."""
+        return max(low, min(high, int(length * self.k * self.cell * 0.7 / every)))
 
     def around(self, cx, r, z, a, y=0):
         """The point at angle `a` on a ring of radius r: 0 is the lit side, pi/2 the front, pi the shaded side."""
@@ -582,47 +608,84 @@ def space_needle(p):
     p.mast(0.9, 1, 1.5)
 
 
-def gateway(p):
-    """A steel arch with a triangular section: a lit face and a shaded one, narrowing towards the top."""
-    n, half = 26, 0.48
-    curve = [(-half + 2 * half * i / n, 1 - (math.cosh(3 * (2 * i / n - 1)) - 1) / (math.cosh(3) - 1)) for i in range(n + 1)]
-    p.cast_line([(u * 0.64, -u * 0.64, z * 0.965) for u, z in curve], 0.09 * p.k * p.cell)
-    outer = [p.at(u * 0.7, -u * 0.7, z) for u, z in curve]
-    mid = [p.at(u * 0.64, -u * 0.64, z * 0.965) for u, z in curve]
-    inner = [p.at(u * 0.58, -u * 0.58, z * 0.93) for u, z in curve]
-    p.shape(outer + mid[::-1], mix(p.light, "#ffffff", 0.25))
-    p.shape(mid + inner[::-1], p.light)
-    p.shape([(x + 2, y + 1) for x, y in inner] + inner[::-1], p.dark)
-    p.curve([(u * 0.7, -u * 0.7, z) for u, z in curve], "#ffffff", 0.5, 0.6)
+def turning_torso(p):
+    """The Turning Torso, Malmö: nine blocks of five floors, each one turned a little more than the one below, so the white
+    tower twists a quarter of a turn on its way up, its pointed side sweeping across; a steel spine climbs the flat side,
+    following the twist."""
+    white = "#e6edf3" if p.night else "#f6f8fa"
+    steel = "#6e7681" if p.night else "#8c959f"
+    glass = mix(p.base, "#000000", 0.3)
+    s, n, bottom, top, start = 0.13, 9, 0.03, 0.985, -50
+    tall = (top - bottom) / n
+    p.box(0.22, 0.2, 0, bottom, mix(p.base, "#ffffff", 0.3), 0.2, 0.18)              # the low building at its foot
+    shape = [(-s, -s), (0.3 * s, -s), (1.5 * s, 0), (0.3 * s, s), (-s, s)]            # five sides: the point, and the flat side for the spine
 
+    def plan(a, k=1.0):
+        c, si = math.cos(a), math.sin(a)
+        return [(k * (u * c - v * si), k * (u * si + v * c)) for u, v in shape]
 
-def golden_gate(p):
-    """A tower of the Golden Gate: two legs that step in as they rise, joined by Art Deco portals, with the deck going
-    through and the main cables hanging away on both sides."""
-    red = "#c0452c" if p.night else "#d1492e"
-    cable = mix(red, "#000000", 0.15)
-
-    def cables(y):
+    def spine(z, side, out=0.045):
+        """A point of the spine, outside the flat side and turning with the tower: side -1 and 1 are its two chords."""
+        a = math.radians(start + 180 + 90 * (z - bottom) / (top - bottom))
+        return ((s + out) * math.cos(a) - side * 0.04 * math.sin(a), (s + out) * math.sin(a) + side * 0.04 * math.cos(a), z)
+    for k in range(n):
+        z0, z1 = bottom + k * tall, bottom + (k + 1) * tall - 0.011
+        a = math.radians(start + 90 * k / (n - 1))
+        q = [z0, z0 + tall / 2, min(top - 0.015, z0 + tall)]                          # the spine, a piece for each block, behind it
         for side in (-1, 1):
-            p.curve([(side * 0.5 * f, y, 0.97 - 0.62 * (1 - (1 - f) ** 2)) for f in (0, 0.25, 0.5, 0.75, 1)], cable, 1.1, cast=True)
-            for f in (0.25, 0.5, 0.75):
-                p.mast(0.32, 0.97 - 0.62 * (1 - (1 - f) ** 2), 0.4, cable, x=side * 0.5 * f, y=y)
+            p.curve([spine(z, side) for z in q], steel, 1.0, cast=True)
+        p.curve([spine(q[0], -1), spine(q[1], 1), spine(q[2], -1)], steel, 0.6)
+        for (xa, ya), (xb, yb), left in p.prism(plan(a), z0, z1, white):                # a band of windows on each floor
+            ua, ub = (xa + (xb - xa) * 0.07, ya + (yb - ya) * 0.07), (xb + (xa - xb) * 0.07, yb + (ya - yb) * 0.07)
+            for f in range(5):
+                q0, q1 = z0 + (z1 - z0) * (f + 0.25) / 5, z0 + (z1 - z0) * (f + 0.8) / 5
+                lit = p.night and (k * 5 + f + int(left * 7)) % 3
+                p.shape([p.at(*ua, q0), p.at(*ub, q0), p.at(*ub, q1), p.at(*ua, q1)], p.t["window"] if lit else glass,
+                        round((0.85 if lit else 0.6) - 0.25 * max(0.0, left), 2))
+        if k < n - 1:                                                                 # the recess between two blocks
+            p.prism(plan(a + math.radians(5), 0.86), z1, z1 + 0.011, mix(white, "#000000", 0.3), roof=False)
 
-    def leg(y):
-        for z0, z1, a in ((0.06, 0.3, 0.07), (0.3, 0.52, 0.062), (0.52, 0.72, 0.054), (0.72, 0.97, 0.046)):
-            p.box(a, a, z0, z1, red, a * 0.75, a * 0.75, y=y)
-            p.on("right", a + 0.001, rect(y - a * 0.3, y + a * 0.3, z0 + 0.02, z1 - 0.03), mix(red, "#000000", 0.3), 0.6)
-        p.box(0.05, 0.04, 0.97, 1, red, 0.04, 0.03, y=y)
-    p.box(0.12, 0.1, 0, 0.06, mix(p.base, "#000000", 0.3), 0.36, 0.34)              # the pier
-    cables(-0.24)
-    leg(-0.24)
-    p.box(0.5, 0.5, 0.3, 0.33, mix(red, "#000000", 0.2), 0.2, 0.2)                   # the deck
-    for z0, z1 in ((0.46, 0.51), (0.66, 0.71), (0.86, 0.93)):                        # the portals, with their recessed panels
-        p.box(0.035, 0.035, z0, z1, red, 0.2, 0.2)
-        for u in (-0.1, 0, 0.1):
-            p.on("right", 0.036, rect(u - 0.03, u + 0.03, z0 + 0.012, z1 - 0.012), mix(red, "#000000", 0.35))
-    leg(0.24)
-    cables(0.24)
+
+def woolworth(p):
+    """The Woolworth Building, New York, the «Cathedral of Commerce»: a wide block of white terracotta, and on it a Gothic
+    tower that steps in twice, with turrets on its corners, a copper pyramid and a lantern on top. Tall piers run up every
+    face, with the windows set back between them."""
+    white = "#e6edf3" if p.night else "#f6f8fa"
+    copper = "#5f9e8c" if p.night else "#6fae99"
+    glass = mix(p.base, "#000000", 0.32)
+    light = mix(white, "#ffffff", 0.5)
+
+    def windows(a, z0, z1, rows):
+        """Columns of windows between the piers, by day; lit windows at night."""
+        if p.night:
+            p.lights(a, a, z0, z1, rows, p.detail(2 * a, 4.0, 3, 9))
+            return
+        n = p.detail(2 * a, 3.2, 3, 12)
+        for j in range(n):
+            u, w = -a + (j + 0.5) * 2 * a / n, a / n * 0.42
+            p.on("right", a + 0.001, rect(u - w, u + w, z0 + 0.01, z1 - 0.01), glass, 0.55)
+            p.on("left", a + 0.001, rect(u - w, u + w, z0 + 0.01, z1 - 0.01), glass, 0.4)
+
+    p.box(0.3, 0.3, 0, 0.42, white)                                                   # the block
+    windows(0.3, 0.02, 0.4, 9)
+    p.box(0.31, 0.31, 0.41, 0.425, light)                                             # its cornice
+    p.box(0.16, 0.16, 0.425, 0.69, white)                                             # the tower
+    windows(0.16, 0.43, 0.68, 7)
+    p.box(0.165, 0.165, 0.68, 0.695, light)
+    p.box(0.135, 0.135, 0.695, 0.79, white)                                           # first setback
+    windows(0.135, 0.7, 0.78, 3)
+    p.box(0.14, 0.14, 0.78, 0.79, light)
+    p.box(0.11, 0.11, 0.79, 0.83, white)                                              # second setback
+    for x, y in ((0.12, -0.12), (0.12, 0.12), (-0.12, 0.12)):                         # the turrets on its corners
+        p.box(0.016, 0.016, 0.79, 0.85, white, x=x, y=y)
+        p.box(0.016, 0.002, 0.85, 0.885, copper, x=x, y=y, roof=False)
+    p.box(0.11, 0.035, 0.83, 0.93, copper, roof=False)                                # the copper pyramid
+    for face in ("right", "left"):                                                   # with its dormers
+        for u, z in ((-0.035, 0.86), (0.035, 0.86), (0, 0.895)):
+            r = 0.11 - (0.11 - 0.035) * (z - 0.83) / 0.1
+            p.on(face, r + 0.002, [(u - 0.012, z), (u + 0.012, z), (u + 0.012, z + 0.012), (u, z + 0.02), (u - 0.012, z + 0.012)], light, 0.9)
+    p.box(0.035, 0.03, 0.93, 0.965, white)                                            # the lantern
+    p.box(0.03, 0.002, 0.965, 1, copper, roof=False)
 
 
 def eiffel(p):
@@ -742,90 +805,112 @@ def burj(p):
 
 
 def costanera(p):
-    """The Gran Torre Costanera, Santiago: on the Costanera Center mall, a glass tower with rounded corners, straight up to
-    about half its height and then curving inwards; a light stripe down each facade; and at the top the glass goes on above
-    the roof as an open crown, where its frame shows."""
-    roof_z, base_z = 0.9, 0.04
+    """The Gran Torre Costanera, Santiago, on the Costanera Center mall: a glass tower with rounded corners, straight up to
+    almost half its height and then curving gently inwards; its glass catches the sky, and at night its floors light up.
+    At the top the four facades go on above the last floor as an open crown: four glass petals, open at the corners,
+    with the frame showing inside."""
+    roof_z, base_z = 0.87, 0.062
 
     def a(z):
-        f = max(0.0, (z - 0.45) / (roof_z - 0.45))
-        return 0.28 - 0.085 * f ** 1.6
+        f = max(0.0, (z - 0.42) / 0.58)
+        return 0.27 - 0.085 * f ** 1.5
 
-    def faces(z):
-        """The faces we see, as (x, y) pairs from left to right: the right face, the rounded corner in two strips, the left face."""
+    def plan(z):
+        """The floor at height z, all round: the flat sides are 0 (right), 2 (left), 4 and 6 (behind), the corners between."""
         r = a(z)
         c = r * 0.3
-        mid = (r - c * 0.3, r - c * 0.3)
-        return [((r, -r + c), (r, r - c)), ((r, r - c), mid), (mid, (r - c, r)), ((r - c, r), (-r + c, r))]
-    colors = (p.base, mix(p.base, "#000000", 0.07), mix(p.base, "#000000", 0.16), mix(p.base, "#000000", 0.25))
-    mullion = mix(p.base, "#ffffff", 0.35)
-    # The mall: two low floors, with a band of glass.
-    p.box(0.47, 0.46, 0, 0.022, mix(p.base, "#ffffff", 0.25), 0.47, 0.46)
-    p.on("right", 0.471, rect(-0.44, 0.44, 0.006, 0.016), p.t["window"] if p.night else p.dark, 0.7)
-    p.on("left", 0.471, rect(-0.44, 0.44, 0.006, 0.016), p.t["window"] if p.night else p.dark, 0.5)
-    p.box(0.4, 0.4, 0.022, base_z, mix(p.base, "#ffffff", 0.35), 0.4, 0.4)
-    n = 22
-    zs = [base_z + (roof_z - base_z) * i / n for i in range(n + 1)]
-    p.cast([(i * a(z), j * a(z), z) for z in (base_z, 0.45, 0.7, 1) for i, j in ((1, 1), (1, -1), (-1, 1), (-1, -1))])
-    for k, color in enumerate(colors):                                               # each face in one piece, so no seams show
-        p.shape([p.at(*faces(z)[k][0], z) for z in zs] + [p.at(*faces(z)[k][1], z) for z in reversed(zs)], color)
-        if k < 2:
-            p.sheen([p.at(*faces(z)[k][0], z) for z in zs] + [p.at(*faces(z)[k][1], z) for z in reversed(zs)], roof_z - base_z)
-    if p.night:
-        for z0, z1 in zip(zs, zs[1:]):
-            for k in (0, 3):
-                (xa, ya), (xb, yb) = faces(z0)[k]
-                for j in range(6):
-                    if (int(z0 * 997) * 7 + j * 5 + k) % 3:
-                        continue
-                    u0, u1 = (j + 0.2) / 6, (j + 0.8) / 6
-                    q = [(xa + (xb - xa) * u, ya + (yb - ya) * u) for u in (u0, u1)]
-                    zz0, zz1 = z0 + (z1 - z0) * 0.25, z0 + (z1 - z0) * 0.7
-                    p.shape([p.at(*q[0], zz0), p.at(*q[1], zz0), p.at(*q[1], zz1), p.at(*q[0], zz1)], p.t["window"], 0.7 if k == 0 else 0.45)
+        return [(r, -r + c), (r, r - c), (r - c, r), (-r + c, r), (-r, r - c), (-r, -r + c), (-r + c, -r), (r - c, -r)]
 
-    def up(k, u, z0=base_z, z1=roof_z, steps=12):
-        """A line up the tower at fraction u along face k, following its curve."""
-        pts = []
-        for i in range(steps + 1):
-            z = z0 + (z1 - z0) * i / steps
-            (xa, ya), (xb, yb) = faces(z)[k][0], faces(z)[k][-1]
-            pts.append((xa + (xb - xa) * u, ya + (yb - ya) * u, z))
-        return pts
-    for k, op in ((0, 0.45), (3, 0.3)):                                              # mullions, and the light stripe down the middle
-        for j in range(1, 8):
-            if j != 4:
-                p.curve(up(k, j / 8), mullion, 0.4, op)
-        p.curve(up(k, 0.5), mix(p.base, "#ffffff", 0.55), 2.2, 0.85 if k == 0 else 0.6)
-    p.curve(up(1, 1.0), mix(p.base, "#ffffff", 0.5), 0.8, 0.8)                       # the rounded corner catches the light
-    for z in zs[2::3]:                                                               # every few floors, a faint line
-        for k in (0, 3):
-            (xa, ya), (xb, yb) = faces(z)[k]
-            p.line(p.at(xa, ya, z), p.at(xb, yb, z), mullion, 0.4, 0.3)
-    # The roof, and the crown: the inside of the back facades, seen through the open glass in front.
-    r = a(roof_z)
-    c = r * 0.3
-    plan = [(r, -r + c), (r, r - c), (r - c, r), (-r + c, r), (-r, r - c), (-r, -r + c), (-r + c, -r), (r - c, -r)]
-    p.shape([p.at(x, y, roof_z) for x, y in plan], mix(p.base, "#000000", 0.35))
-    p.box(0.08, 0.08, roof_z, roof_z + 0.025, mix(p.base, "#000000", 0.2))          # the machine room
-    rt = a(1)
-    ct = rt * 0.3
-    top = [(rt, -rt + ct), (rt, rt - ct), (rt - ct, rt), (-rt + ct, rt), (-rt, rt - ct), (-rt, -rt + ct), (-rt + ct, -rt), (rt - ct, -rt)]
-    for i in (3, 4, 5, 6, 7):                                                        # the back of the crown, from inside
-        (xa, ya), (xb, yb) = plan[i], plan[(i + 1) % 8]
-        (xc, yc), (xd, yd) = top[i], top[(i + 1) % 8]
-        p.shape([p.at(xa, ya, roof_z), p.at(xb, yb, roof_z), p.at(xd, yd, 1), p.at(xc, yc, 1)], mix(p.base, "#ffffff", 0.15), 0.6)
-        for j in range(1, 4):
-            u = j / 4
-            p.line(p.at(xa + (xb - xa) * u, ya + (yb - ya) * u, roof_z), p.at(xc + (xd - xc) * u, yc + (yd - yc) * u, 1), p.base, 0.5, 0.6)
-    for i in (0, 1, 2):                                                              # the front of the crown: glass you can see through
-        (xa, ya), (xb, yb) = plan[i], plan[i + 1]
-        (xc, yc), (xd, yd) = top[i], top[i + 1]
-        p.shape([p.at(xa, ya, roof_z), p.at(xb, yb, roof_z), p.at(xd, yd, 1), p.at(xc, yc, 1)], (colors[0], colors[1], colors[3])[i], 0.25)
-        for j in range(0, 7):
-            u = j / 6
-            p.line(p.at(xa + (xb - xa) * u, ya + (yb - ya) * u, roof_z), p.at(xc + (xd - xc) * u, yc + (yd - yc) * u, 1), mullion, 0.5, 0.8)
-    p.curve([(x, y, 1) for x, y in top + top[:1]], mix(p.base, "#ffffff", 0.5), 0.8)
-    p.curve([(x, y, roof_z) for x, y in plan[:4]], mix(p.base, "#ffffff", 0.4), 0.7)
+    def faces(z):
+        """The faces we see, from right to left: the right side, the rounded corner in two strips, the left side."""
+        q = plan(z)
+        r, c = a(z), a(z) * 0.3
+        mid = (r - c * 0.3, r - c * 0.3)
+        return [(q[0], q[1]), (q[1], mid), (mid, q[2]), (q[2], q[3])]
+
+    def on(k, u, z, side=None):
+        (xa, ya), (xb, yb) = faces(z)[k] if side is None else (plan(z)[side], plan(z)[(side + 1) % 8])
+        return p.at(xa + (xb - xa) * u, ya + (yb - ya) * u, z)
+
+    def piece(k, u0, u1, z0, z1, side=None, steps=6):
+        """A piece of a face, following its curve: from u0 to u1 along it, and from z0 up to z1."""
+        zs = [z0 + (z1 - z0) * i / steps for i in range(steps + 1)]
+        return [on(k, u0, z, side) for z in zs] + [on(k, u1, z, side) for z in reversed(zs)]
+
+    def slant(k, low, high, width, steps=4):
+        """A band of sky reflected across a face, rising from `low` at its start to `high` at its end."""
+        us = [i / steps for i in range(steps + 1)]
+        return [on(k, u, low + (high - low) * u) for u in us] + [on(k, u, low + (high - low) * u + width) for u in reversed(us)]
+    glass = mix(p.base, "#000000", 0.22) if p.night else mix(p.base, "#ffffff", 0.24)
+    colors = (glass, mix(glass, "#000000", 0.08), mix(glass, "#000000", 0.17), mix(glass, "#000000", 0.27))
+    frame = mix(glass, "#ffffff", 0.45)
+    lit = p.t["window"]
+
+    # The mall: two wide floors of shops, and a narrower one on top.
+    mall = mix(p.base, "#ffffff", 0.5)
+    shops = lit if p.night else mix(p.base, "#000000", 0.3)
+    p.box(0.48, 0.48, 0, 0.034, mall, 0.47, 0.47)
+    for z0, z1 in ((0.006, 0.014), (0.021, 0.029)):
+        p.on("right", 0.481, rect(-0.44, 0.44, z0, z1), shops, 0.75)
+        p.on("left", 0.471, rect(-0.45, 0.45, z0, z1), shops, 0.5)
+    p.box(0.4, 0.4, 0.034, base_z, mix(mall, "#ffffff", 0.2), 0.39, 0.39)
+    p.on("right", 0.401, rect(-0.36, 0.36, 0.041, 0.054), shops, 0.65)
+    p.on("left", 0.391, rect(-0.37, 0.37, 0.041, 0.054), shops, 0.45)
+
+    # The tower.
+    zs = [base_z + (roof_z - base_z) * i / 24 for i in range(25)]
+    p.cast([(x, y, z) for z in (base_z, 0.42, 0.7, 1) for x, y in plan(z)])
+    for k, color in enumerate(colors):                                               # each face in one piece, so no seams show
+        p.shape(piece(k, 0, 1, base_z, roof_z, steps=24), color)
+        if k < 2:
+            p.sheen(piece(k, 0, 1, base_z, roof_z, steps=24), roof_z - base_z)
+    if not p.night:                                                                  # the sky, caught in the glass
+        p.shape(slant(0, 0.52, 0.28, 0.13), "#ffffff", 0.13)
+        p.shape(slant(0, 0.69, 0.45, 0.035), "#ffffff", 0.2)
+        p.shape(slant(1, 0.28, 0.27, 0.13), "#ffffff", 0.1)
+        p.shape(slant(3, 0.3, 0.48, 0.11), "#ffffff", 0.06)
+    floors = max(10, min(62, int((roof_z - base_z) * p.h / 3.2)))
+    tall = (roof_z - base_z) / floors
+    columns = p.detail(2 * a(base_z) * 0.7, 3.0, 4, 14)
+    for i in range(1, floors):                                                       # a fine line at every floor
+        z = base_z + i * tall
+        q = faces(z)
+        p.curve([(x, y, z) for x, y in (q[0][0], q[0][1], q[1][1], q[2][1], q[3][1])], frame, 0.35, 0.28 if p.night else 0.22)
+    for k, op in ((0, 0.32), (3, 0.22)):                                             # and the mullions, up its curve
+        for j in range(1, columns):
+            p.curve([(*[a + (b - a) * j / columns for a, b in zip(*faces(z)[k])], z) for z in zs[::3] + [roof_z]], frame, 0.4, op)
+    p.curve([(*faces(z)[1][1], z) for z in zs[::3] + [roof_z]], mix(glass, "#ffffff", 0.6), 0.8, 0.8)   # the corner catches the light
+    if p.night:                                                                      # lit floors, in broken rows
+        gap = 2 * a(base_z) * 0.7 * p.k * p.cell * 0.7 / columns
+        for i in range(floors):
+            z = base_z + (i + 0.5) * tall
+            for k, op in ((0, 0.75), (3, 0.5)):
+                if (i * 7 + k * 3) % 5 < 2:
+                    continue
+                pattern = ((2, 2), (1, 3), (3, 1, 1, 4), (1, 2), (2, 5))[(i * 3 + k) % 5]
+                p.line(on(k, 0.04, z), on(k, 0.96, z), lit, max(0.5, tall * p.h * 0.42), op, dash=" ".join(f"{gap * v:.1f}" for v in pattern))
+
+    # The crown: the roof, the back of the crown seen from inside, its frame, and the front, glass you see through. The
+    # flat sides rise higher than the corners, as four petals.
+    notch = 0.972
+    p.shape([p.at(x, y, roof_z) for x, y in plan(roof_z)], mix(glass, "#ffffff", 0.3))
+    for side in (3, 4, 5, 6, 7):
+        top = 1 if side % 2 == 0 else notch
+        p.shape(piece(0, 0, 1, roof_z, top, side, 3), lit if p.night else mix(glass, "#ffffff", 0.4), 0.45 if p.night else 0.8)
+        for j in range(1, 6 if side % 2 == 0 else 2):
+            u = j / (6 if side % 2 == 0 else 2)
+            p.line(on(0, u, roof_z, side), on(0, u, top, side), frame, 0.45, 0.6)
+    p.box(0.07, 0.06, roof_z, roof_z + 0.03, mix(p.base, "#000000", 0.2))           # the machine room
+    ring = [(x * 0.97, y * 0.97, roof_z + 0.07) for x, y in plan(roof_z + 0.07)]
+    p.curve(ring + ring[:1], frame, 0.6, 0.8)
+    for side, color, op in ((1, mix(colors[2], "#ffffff", 0.2), 0.5), (0, mix(colors[0], "#ffffff", 0.2), 0.6), (2, mix(colors[3], "#ffffff", 0.2), 0.6)):
+        top = 1 if side % 2 == 0 else notch
+        p.shape(piece(0, 0, 1, roof_z, top, side, 3), lit if p.night else color, 0.3 if p.night else op)
+        for j in range(0, 7 if side % 2 == 0 else 3):
+            u = j / (6 if side % 2 == 0 else 2)
+            p.line(on(0, u, roof_z, side), on(0, u, top, side), lit if p.night else frame, 0.5, 0.85)
+        p.line(on(0, 0, top, side), on(0, 1, top, side), mix(glass, "#ffffff", 0.7), 1.0)
+        p.line(on(0, 0, roof_z + 0.07, side), on(0, 1, roof_z + 0.07, side), frame, 0.45, 0.7)
 
 
 # (meters, name, drawing, its width over its height). `None` is drawn by the city itself: a house.
@@ -834,12 +919,12 @@ LANDMARKS = [
     (38, "Christ the Redeemer", christ, 0.74), (50, "the Arc de Triomphe", arch, 0.9), (56, "the Leaning Tower of Pisa", pisa, 0.29), (64, "the Cape Hatteras Lighthouse", lighthouse, 0.2),
     (67, "the Sydney Opera House", opera_house, 1.8), (73, "the Taj Mahal", taj_mahal, 1.3), (93, "the Statue of Liberty", liberty, 0.5), (96, "Big Ben", big_ben, 0.16), (111, "a Saturn V", saturn_v, 0.12),
     (116, "Hyperion, the tallest tree", redwood, 0.2), (127, "Torre Entel", entel, 0.2), (135, "the London Eye", london_eye, 0.9), (139, "the Great Pyramid", pyramid, 1.66), (169, "the Washington Monument", obelisk, 0.1),
-    (184, "the Space Needle", space_needle, 0.23), (192, "the Gateway Arch", gateway, 1), (227, "a Golden Gate tower", golden_gate, 0.17), (300, "the Gran Torre Costanera", costanera, 0.16),
+    (184, "the Space Needle", space_needle, 0.23), (190, "the Turning Torso", turning_torso, 0.16), (241, "the Woolworth Building", woolworth, 0.25), (300, "the Gran Torre Costanera", costanera, 0.16),
     (330, "the Eiffel Tower", eiffel, 0.38), (443, "the Empire State Building", empire_state, 0.29), (508, "Taipei 101", taipei, 0.13), (553, "the CN Tower", cn_tower, 0.12), (632, "the Shanghai Tower", shanghai, 0.13),
     (828, "the Burj Khalifa", burj, 0.17),
 ]
 WIDEST = {moai: 0.3, sphinx: 0.42, castillo: 0.46, araucaria: 0.34, christ: 0.4, arch: 0.43, pisa: 0.21, lighthouse: 0.17, opera_house: 0.46, taj_mahal: 0.47, liberty: 0.33, big_ben: 0.175, saturn_v: 0.13, redwood: 0.19,
-          entel: 0.3, london_eye: 0.46, pyramid: 0.47, obelisk: 0.1, space_needle: 0.27, gateway: 0.48, golden_gate: 0.36, eiffel: 0.45, empire_state: 0.36, taipei: 0.3, cn_tower: 0.19, shanghai: 0.28, burj: 0.45, costanera: 0.28}
+          entel: 0.3, london_eye: 0.46, pyramid: 0.47, obelisk: 0.1, space_needle: 0.27, turning_torso: 0.17, woolworth: 0.31, eiffel: 0.45, empire_state: 0.36, taipei: 0.3, cn_tower: 0.19, shanghai: 0.28, burj: 0.45, costanera: 0.28}
 
 
 def defs(t):
