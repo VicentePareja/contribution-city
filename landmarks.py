@@ -125,15 +125,16 @@ class Pen:
         if roof and a1 > 0.01:
             self.shape([A(-a1, -b1, z1), A(a1, -b1, z1), A(a1, b1, z1), A(-a1, b1, z1)], mix(c, "#ffffff", 0.22))
 
-    def prism(self, plan, z0, z1, color=None, roof=True):
-        """A straight prism over a convex plan, [(x, y)] in cells from the centre. Each face we see is shaded by where it
-        looks: lit when it looks right, in shade when it looks left, as with the two faces of a box. Returns the faces we
-        see, as (one end, the other end, how far it looks left: 0 to 1)."""
-        c = color or self.base
+    def prism(self, plan, z0, z1, color=None, roof=True, top=None):
+        """A straight prism over a convex plan, [(x, y)] in cells from the centre, or with `top` (as many points) one that
+        changes shape as it rises. Each face we see is shaded by where it looks: lit when it looks right, in shade when it
+        looks left, as with the two faces of a box. Returns the faces we see, as (one end, the other end, how far it looks
+        left: 0 to 1), at the bottom."""
+        c, top = color or self.base, top or plan
         cx, cy = sum(x for x, _ in plan) / len(plan), sum(y for _, y in plan) / len(plan)
-        self.cast([(x, y, z) for x, y in plan for z in (z0, z1)])
+        self.cast([(x, y, z0) for x, y in plan] + [(x, y, z1) for x, y in top])
         seen = []
-        for (xa, ya), (xb, yb) in zip(plan, plan[1:] + plan[:1]):
+        for i, ((xa, ya), (xb, yb)) in enumerate(zip(plan, plan[1:] + plan[:1])):
             nx, ny = yb - ya, xa - xb
             if nx * ((xa + xb) / 2 - cx) + ny * ((ya + yb) / 2 - cy) < 0:
                 nx, ny = -nx, -ny
@@ -141,10 +142,11 @@ class Pen:
                 continue
             left = math.atan2(ny, nx) / (math.pi / 2)
             shade = mix(c, "#000000", 0.25 * min(1.3, left)) if left >= 0 else mix(c, "#ffffff", min(0.12, -left * 0.25))
-            self.shape([self.at(xa, ya, z0), self.at(xb, yb, z0), self.at(xb, yb, z1), self.at(xa, ya, z1)], shade)
+            (xc, yc), (xd, yd) = top[i], top[(i + 1) % len(top)]
+            self.shape([self.at(xa, ya, z0), self.at(xb, yb, z0), self.at(xd, yd, z1), self.at(xc, yc, z1)], shade)
             seen.append(((xa, ya), (xb, yb), left))
         if roof:
-            self.shape([self.at(x, y, z1) for x, y in plan], mix(c, "#ffffff", 0.22))
+            self.shape([self.at(x, y, z1) for x, y in top], mix(c, "#ffffff", 0.22))
         return seen
 
     def detail(self, length, every=3.0, low=3, high=40):
@@ -312,17 +314,58 @@ def araucaria(p):
 
 
 def christ(p):
-    stone = mix(p.base, "#000000", 0.3)
-    p.box(0.17, 0.16, 0, 0.05, stone)                                              # the chapel in the pedestal
-    p.box(0.13, 0.12, 0.05, 0.19, mix(stone, "#ffffff", 0.12))
-    p.on("right", 0.126, arched(-0.04, 0.04, 0.05, 0.15), p.dark)
-    p.box(0.145, 0.14, 0.19, 0.21, stone)
-    p.cone(0.1, 0.07, 0.21, 0.8, p.light)                                           # the robe
-    p.ribs(0.1, 0.07, 0.22, 0.78, 4, mix(p.light, "#000000", 0.18), opacity=0.6)
-    p.box(0.05, 0.04, 0.68, 0.79, p.light, 0.17, 0.11)                              # the sleeves, falling from the arms
-    p.box(0.04, 0.035, 0.77, 0.82, p.light, 0.42, 0.42)                             # the open arms
-    p.cone(0.035, 0.03, 0.82, 0.85, p.light, roof=False)
-    p.cone(0.045, 0.035, 0.85, 1, p.light)                                          # the head
+    """Christ the Redeemer, Rio de Janeiro: on its dark octagonal pedestal, with the chapel's door, a stone statue facing
+    us with its arms open. A long cloak over a tunic with straight pleats, wide sleeves hanging from the arms, open hands,
+    and the head with its hair down to the shoulders."""
+    stone = "#4d403a"                                                                 # dark granite, and pale soapstone
+    light = "#cfcbbf" if p.night else "#e2ded2"
+    fold = mix(light, "#000000", 0.2)
+    q = math.sqrt(0.5)
+
+    def L(u, v):
+        """From the statue's own directions to the ground's: u towards us, v towards its left hand, our right."""
+        return (q * (u + v), q * (u - v))
+
+    def ring(ru, rv, cu=0.0, n=16):
+        return [L(cu + ru * math.cos(2 * math.pi * i / n), rv * math.sin(2 * math.pi * i / n)) for i in range(n)]
+
+    def round_at(ru, rv, t, z, cu=0.0):
+        return p.at(*L(cu + ru * math.cos(t), rv * math.sin(t)), z)
+    octagon = [(r * math.cos(math.radians(22.5 + 45 * i)), r * math.sin(math.radians(22.5 + 45 * i))) for r in (0.14,) for i in range(8)]
+    p.prism(octagon, 0, 0.17, stone)                                                  # the pedestal, with the chapel's door
+    (xa, ya), (xb, yb) = octagon[0], octagon[1]
+    p.shape([p.at(xa + (xb - xa) * u * 1.002, ya + (yb - ya) * u * 1.002, z) for u, z in arched(0.36, 0.64, 0.0, 0.11)],
+            p.t["window"] if p.night else mix(stone, "#000000", 0.4), 0.9)
+    p.prism([(x * 1.1, y * 1.1) for x, y in octagon], 0.17, 0.188, mix(stone, "#ffffff", 0.35))
+    p.prism([(x * 0.8, y * 0.8) for x, y in octagon], 0.188, 0.2, mix(stone, "#ffffff", 0.5))
+    p.prism(ring(0.048, 0.056), 0.2, 0.46, light, roof=False, top=ring(0.05, 0.062))  # the tunic, and its pleats
+    for k in range(-3, 4):
+        t = k * 0.42
+        p.line(round_at(0.048, 0.056, t, 0.205), round_at(0.05, 0.062, t, 0.455), fold, 0.5, 0.55)
+    for z0, z1, a, b in ((0.44, 0.62, (0.064, 0.08), (0.06, 0.086)), (0.62, 0.79, (0.06, 0.086), (0.058, 0.1)),
+                         (0.79, 0.83, (0.058, 0.1), (0.045, 0.098))):                 # the cloak, up to the shoulders
+        p.prism(ring(*a), z0, z1, light, roof=z1 == 0.83, top=ring(*b))
+    p.curve([(*L(0.064 * math.cos(t), 0.08 * math.sin(t)), 0.44) for t in (i * math.pi / 8 - math.pi / 2 for i in range(9))], fold, 0.7, 0.7)
+    p.curve([(*L(0.058 * math.cos(t), 0.1 * math.sin(t)), z) for t, z in ((1.0, 0.79), (0.5, 0.72), (-0.1, 0.62), (-0.6, 0.52), (-0.9, 0.45))], fold, 0.8, 0.8)
+    p.curve([(*L(0.062 * math.cos(t), 0.085 * math.sin(t)), z) for t, z in ((-0.25, 0.7), (-0.3, 0.58), (-0.35, 0.45))], fold, 0.6, 0.6)
+    span, arm_u = 0.37, 0.026
+    p.cast_line([(*L(0, -span), 0.81), (*L(0, span), 0.81)], 0.05 * p.k * p.cell)
+    for side in (-1, 1):                                                              # the sleeves, hanging from the arms
+        hem = [(0.07, 0.79), (0.235, 0.79), (0.215, 0.76), (0.16, 0.695), (0.11, 0.635), (0.08, 0.62), (0.068, 0.7)]
+        p.shape([p.at(*L(arm_u * 0.6, side * v), z) for v, z in hem], mix(light, "#000000", 0.12 if side > 0 else 0.2))
+        for v0, v1, z1 in ((0.1, 0.095, 0.64), (0.15, 0.13, 0.68), (0.2, 0.18, 0.74)):
+            p.line(p.at(*L(arm_u * 0.6, side * v0), 0.79), p.at(*L(arm_u * 0.6, side * v1), z1), fold, 0.5, 0.6)
+    arm = [(-span, 0.803, 0.827), (-0.2, 0.797, 0.833), (-0.06, 0.785, 0.842), (0.06, 0.785, 0.842), (0.2, 0.797, 0.833), (span, 0.803, 0.827)]
+    p.shape([p.at(*L(arm_u, v), z1) for v, _, z1 in arm] + [p.at(*L(-arm_u, v), z1) for v, _, z1 in reversed(arm)], mix(light, "#ffffff", 0.25))
+    p.shape([p.at(*L(arm_u, v), z0) for v, z0, _ in arm] + [p.at(*L(arm_u, v), z1) for v, _, z1 in reversed(arm)], mix(light, "#000000", 0.1))
+    for side in (-1, 1):                                                              # the open hands
+        p.shape([p.at(*L(0.004, side * v), z) for v, z in ((span - 0.005, 0.8), (span + 0.035, 0.805), (span + 0.04, 0.82), (span + 0.03, 0.83), (span - 0.005, 0.83))], light)
+        p.line(p.at(*L(0.005, side * (span + 0.005)), 0.828), p.at(*L(0.005, side * (span + 0.012)), 0.845), light, 0.9)
+    p.prism(ring(0.02, 0.022, n=10), 0.83, 0.86, light, roof=False)                   # the neck, the hair down to the shoulders, the head
+    p.prism(ring(0.03, 0.041, -0.008, n=12), 0.835, 0.915, mix(light, "#000000", 0.14), roof=False, top=ring(0.033, 0.038, -0.006, n=12))
+    for z0, z1, a, b in ((0.855, 0.91, 0.03, 0.035), (0.91, 0.94, 0.035, 0.03), (0.94, 0.958, 0.03, 0.016)):
+        p.prism(ring(a * 0.95, a, n=14), z0, z1, light, roof=z1 == 0.958, top=ring(b * 0.95, b, n=14))
+    p.shape([p.at(*L(0.03, v), z) for v, z in ((-0.012, 0.885), (0.012, 0.885), (0.009, 0.866), (0, 0.86), (-0.009, 0.866))], fold, 0.6)   # the beard
 
 
 def arch(p):
@@ -805,15 +848,15 @@ def burj(p):
 
 
 def costanera(p):
-    """The Gran Torre Costanera, Santiago, on the Costanera Center mall: a glass tower with rounded corners, straight up to
-    almost half its height and then curving gently inwards; its glass catches the sky, and at night its floors light up.
-    At the top the four facades go on above the last floor as an open crown: four glass petals, open at the corners,
-    with the frame showing inside."""
-    roof_z, base_z = 0.87, 0.062
+    """The Gran Torre Costanera, Santiago, on the Costanera Center mall: a glass tower with rounded corners, straight up for
+    a third of its height and then curving inwards to a flat top, still wide. A light stripe runs down the middle of
+    each facade. Its glass catches the sky, and at night its floors light up. At the top the glass goes on above the
+    last floor, and through it the white frame of the crown shows."""
+    roof_z, base_z = 0.885, 0.062
 
     def a(z):
-        f = max(0.0, (z - 0.42) / 0.58)
-        return 0.27 - 0.085 * f ** 1.5
+        f = max(0.0, (z - 0.36) / 0.64)
+        return 0.27 - 0.1 * f ** 1.6
 
     def plan(z):
         """The floor at height z, all round: the flat sides are 0 (right), 2 (left), 4 and 6 (behind), the corners between."""
@@ -880,6 +923,8 @@ def costanera(p):
         for j in range(1, columns):
             p.curve([(*[a + (b - a) * j / columns for a, b in zip(*faces(z)[k])], z) for z in zs[::3] + [roof_z]], frame, 0.4, op)
     p.curve([(*faces(z)[1][1], z) for z in zs[::3] + [roof_z]], mix(glass, "#ffffff", 0.6), 0.8, 0.8)   # the corner catches the light
+    for k, op in ((0, 0.8), (3, 0.5)):                                               # the light stripe down the middle of each facade
+        p.shape(piece(k, 0.455, 0.545, base_z, roof_z, steps=12), lit if p.night else mix(glass, "#ffffff", 0.6), op * (0.6 if p.night else 1))
     if p.night:                                                                      # lit floors, in broken rows
         gap = 2 * a(base_z) * 0.7 * p.k * p.cell * 0.7 / columns
         for i in range(floors):
@@ -890,27 +935,36 @@ def costanera(p):
                 pattern = ((2, 2), (1, 3), (3, 1, 1, 4), (1, 2), (2, 5))[(i * 3 + k) % 5]
                 p.line(on(k, 0.04, z), on(k, 0.96, z), lit, max(0.5, tall * p.h * 0.42), op, dash=" ".join(f"{gap * v:.1f}" for v in pattern))
 
-    # The crown: the roof, the back of the crown seen from inside, its frame, and the front, glass you see through. The
-    # flat sides rise higher than the corners, as four petals.
-    notch = 0.972
+    # The crown: above the last floor the glass goes on to the top, open to the sky, and through it shows the white frame:
+    # first what is behind (the roof, the back walls from inside), then the glass in front, then the frame on it.
+    white = "#ffffff" if not p.night else lit
+    back = mix(glass, "#ffffff", 0.45)
     p.shape([p.at(x, y, roof_z) for x, y in plan(roof_z)], mix(glass, "#ffffff", 0.3))
     for side in (3, 4, 5, 6, 7):
-        top = 1 if side % 2 == 0 else notch
-        p.shape(piece(0, 0, 1, roof_z, top, side, 3), lit if p.night else mix(glass, "#ffffff", 0.4), 0.45 if p.night else 0.8)
-        for j in range(1, 6 if side % 2 == 0 else 2):
-            u = j / (6 if side % 2 == 0 else 2)
-            p.line(on(0, u, roof_z, side), on(0, u, top, side), frame, 0.45, 0.6)
-    p.box(0.07, 0.06, roof_z, roof_z + 0.03, mix(p.base, "#000000", 0.2))           # the machine room
-    ring = [(x * 0.97, y * 0.97, roof_z + 0.07) for x, y in plan(roof_z + 0.07)]
-    p.curve(ring + ring[:1], frame, 0.6, 0.8)
-    for side, color, op in ((1, mix(colors[2], "#ffffff", 0.2), 0.5), (0, mix(colors[0], "#ffffff", 0.2), 0.6), (2, mix(colors[3], "#ffffff", 0.2), 0.6)):
-        top = 1 if side % 2 == 0 else notch
-        p.shape(piece(0, 0, 1, roof_z, top, side, 3), lit if p.night else color, 0.3 if p.night else op)
-        for j in range(0, 7 if side % 2 == 0 else 3):
-            u = j / (6 if side % 2 == 0 else 2)
-            p.line(on(0, u, roof_z, side), on(0, u, top, side), lit if p.night else frame, 0.5, 0.85)
-        p.line(on(0, 0, top, side), on(0, 1, top, side), mix(glass, "#ffffff", 0.7), 1.0)
-        p.line(on(0, 0, roof_z + 0.07, side), on(0, 1, roof_z + 0.07, side), frame, 0.45, 0.7)
+        p.shape(piece(0, 0, 1, roof_z, 1, side, 3), lit if p.night else back, 0.5 if p.night else 0.9)
+        posts = 4 if side % 2 == 0 else 1
+        for j in range(posts):
+            u0, u1 = j / posts, (j + 1) / posts
+            p.line(on(0, u0, roof_z, side), on(0, u1, 1, side), white, 0.4, 0.5)
+            p.line(on(0, u0, 1, side), on(0, u1, roof_z, side), white, 0.4, 0.5)
+    for k, color in enumerate(colors):
+        p.shape(piece(k, 0, 1, roof_z, 1, steps=3), mix(color, "#ffffff", 0.08), 0.8 if p.night else 0.85)
+    for k, op in ((0, 0.9), (3, 0.7)):                                               # its frame, faint through the glass, and white in the stripe
+        for j in range(4):
+            u0, u1 = j / 4, (j + 1) / 4
+            p.line(on(k, u0, roof_z), on(k, u1, 1), white, 0.45, op * 0.35)
+            p.line(on(k, u0, 1), on(k, u1, roof_z), white, 0.45, op * 0.35)
+        p.shape(piece(k, 0.455, 0.545, roof_z, 1, steps=3), white, op * 0.9)
+        rungs = max(2, int((1 - roof_z) * p.h / 4))
+        for j in range(rungs + 1):
+            z = roof_z + (1 - roof_z) * j / rungs
+            p.line(on(k, 0.44, z), on(k, 0.56, z), white, 0.5, op)
+    for k in (1, 2):
+        p.line(on(k, 0, roof_z), on(k, 0, 1), white, 0.5, 0.7)
+    p.curve([(x, y, roof_z) for x, y in (faces(roof_z)[0][0], faces(roof_z)[0][1], faces(roof_z)[1][1], faces(roof_z)[2][1], faces(roof_z)[3][1])],
+            mix(glass, "#000000", 0.2), 1.0, 0.8)                                    # the last floor
+    top = faces(1)
+    p.curve([(x, y, 1) for x, y in (top[0][0], top[0][1], top[1][1], top[2][1], top[3][1])], mix(glass, "#ffffff", 0.75), 1.0)
 
 
 # (meters, name, drawing, its width over its height). `None` is drawn by the city itself: a house.
