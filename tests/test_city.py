@@ -13,6 +13,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import city  # noqa: E402
 import landmarks  # noqa: E402
+import life  # noqa: E402
+import months as town_of_months  # noqa: E402
 
 
 def sample():
@@ -178,6 +180,57 @@ class LandmarkTest(unittest.TestCase):
         e = city.summary(days)
         self.assertIn("cc-sheen", city.city(days, e, days[-1][0], city.THEMES["light"], "", meters=True))
         self.assertNotIn("cc-sheen", city.city(days, e, days[-1][0], city.THEMES["light"], ""))
+
+
+class LifeTest(unittest.TestCase):
+    """The traffic and the people of the town of months."""
+
+    def svg(self, months=6):
+        days = sample()
+        return city.city(days, city.summary(days), days[-1][0], city.THEMES["dark"], "", meters=True, layout="months", months=months)
+
+    def test_everything_used_is_drawn(self):
+        for months in (1, 3, 5, 6):
+            svg = self.svg(months)
+            ids = set(re.findall(r' id="([^"]+)"', svg))
+            self.assertLessEqual(set(re.findall(r'href="#([^"]+)"', svg)) | set(re.findall(r"url\(#([^)]+)\)", svg)), ids)
+            for name in re.findall(r'class="cc-go (cc-r\d+)"', svg):
+                self.assertIn(f"@keyframes {name}{{", svg)
+
+    def test_each_vehicle_is_in_one_place(self):
+        """It is drawn once for each side of its circuit, and only one of the four is in sight before anything moves."""
+        cars = re.findall(r'<use href="#cc-v\d+" class="cc-go cc-r\d+" transform="translate\((\S+) ', self.svg())
+        self.assertGreater(len(cars), 40)
+        self.assertEqual(len(cars) % 4, 0)
+        self.assertEqual(sum(x != "-9999" for x in cars), len(cars) // 4)
+
+    def test_the_traffic_keeps_to_the_streets(self):
+        for months in (1, 4, 6, 12):
+            town = town_of_months.Town(dt.date(2026, 4, 1), months)
+            traffic = life.Traffic(town, town_of_months.EDGE, town_of_months.RING, town_of_months.AVENUE, 7)
+            for _, _, _, sides in traffic.rules:
+                for (xa, ya), (xb, yb) in sides:
+                    for k in range(21):
+                        x, y = xa + (xb - xa) * k / 20, ya + (yb - ya) * k / 20
+                        for i in range(months):
+                            ox, oy = town.origin(i)
+                            block = (ox - 0.1 < x < ox + 7.1) and (oy - 0.1 < y < oy + town.block_depth(i // town.cols) + 0.1)
+                            self.assertFalse(block, (months, x, y))
+
+    def test_one_clock_and_it_can_be_still(self):
+        """Every change falls on the same frame: that is what keeps it light for whoever looks at it."""
+        svg = self.svg()
+        self.assertIn("prefers-reduced-motion:reduce", svg)
+        for seconds in re.findall(r"animation-duration:([\d.]+)s", svg) + re.findall(r"animation:cc-r\d+ ([\d.]+)s", svg):
+            self.assertAlmostEqual(float(seconds) / life.TICK, round(float(seconds) / life.TICK), 6)
+        for seconds in re.findall(r"animation-delay:-([\d.]+)s", svg):
+            ticks = (float(seconds) - life.EARLY) / life.TICK
+            self.assertAlmostEqual(ticks, round(ticks), 6)
+
+    def test_the_other_layouts_do_not_move(self):
+        days = sample()
+        for layout in ("calendar", "folded", "skyline"):
+            self.assertNotIn("animation", city.city(days, city.summary(days), days[-1][0], city.THEMES["light"], "", meters=True, layout=layout))
 
 
 class MonthsTest(unittest.TestCase):

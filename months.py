@@ -13,8 +13,9 @@ import math
 
 import city as C
 import landmarks
+import life
 
-LOT, STREET, AVENUE, RING, SQUARE, WALK, EDGE = 1.0, 0.62, 1.55, 0.9, 1.05, 0.1, 0.8   # in cells
+LOT, STREET, AVENUE, RING, SQUARE, WALK, EDGE = 1.0, 0.62, 1.55, 0.9, 1.85, 0.1, 0.7   # in cells
 MEDIAN = 0.15                 # half the width of the planted strip along an avenue
 LIFT = 1.8                                                                             # the kerb, in pixels
 TALL, LIFTED = 180, 0.7      # in meters: how tall the tallest is, in pixels, and how much the small ones are lifted (1 is a true scale)
@@ -135,7 +136,7 @@ def palette(t):
 
 
 def defs(iso, t, pal):
-    """Trees, cars and street lamps are drawn once here and placed with <use>; and the gradients."""
+    """Trees, vehicles, people and street lamps are drawn once here and placed with <use>; and the gradients."""
     w = iso.w
     night = bool(t["window_off"])
     if night:
@@ -164,30 +165,7 @@ def defs(iso, t, pal):
     s.append(f'<g id="cc-pine"><line x1="0" y1="0" x2="0" y2="{-c:.1f}" stroke="{trunk}" stroke-width="1.3"/>{tiers}</g>')
     b = r * 0.62
     s.append(f'<g id="cc-bush"><ellipse cx="0" cy="{-b * 0.55:.1f}" rx="{b:.1f}" ry="{b * 0.75:.1f}" fill="url(#cc-leaf)"/></g>')
-    # Cars, along x and along y: a body and a cabin, with lights at night. Grey, never green: green is for the days.
-    paints = (("#ffffff", "#8b949e"), ("#c3cbd3", "#6e7681"), ("#57606a", "#484f58"), ("#8193a5", "#3d4f61"))
-    for axis in "xy":
-        P = lambda x, y, z=0: ((x - y) * w / 2, (x + y) * w / 4 - z)   # noqa: E731
-        L, W2, H = 0.17, 0.075, 3.2
-        bx0, by0, bx1, by1 = (-W2, -L, W2, L) if axis == "y" else (-L, -W2, L, W2)
-        for name, (day, dark) in zip("abcd", paints):
-            paint = dark if night else day
-            right, left, roof = paint, C.mix(paint, "#000000", 0.25), C.mix(paint, "#ffffff", 0.15)
-            parts = [C.polygon([P(bx1, by0), P(bx1, by1), P(bx1, by1, H), P(bx1, by0, H)], right),
-                     C.polygon([P(bx0, by1), P(bx1, by1), P(bx1, by1, H), P(bx0, by1, H)], left),
-                     C.polygon([P(bx0, by0, H), P(bx1, by0, H), P(bx1, by1, H), P(bx0, by1, H)], roof)]
-            if axis == "x":
-                cx0, cx1, cy0, cy1 = bx0 + 0.07, bx1 - 0.08, by0 + 0.01, by1 - 0.01
-            else:
-                cx0, cx1, cy0, cy1 = bx0 + 0.01, bx1 - 0.01, by0 + 0.07, by1 - 0.08
-            glass = "#30363d" if night else "#5a6b7b"
-            parts += [C.polygon([P(cx1, cy0, H), P(cx1, cy1, H), P(cx1, cy1, H + 2.2), P(cx1, cy0, H + 2.2)], glass),
-                      C.polygon([P(cx0, cy1, H), P(cx1, cy1, H), P(cx1, cy1, H + 2.2), P(cx0, cy1, H + 2.2)], C.mix(glass, "#000000", 0.2)),
-                      C.polygon([P(cx0, cy0, H + 2.2), P(cx1, cy0, H + 2.2), P(cx1, cy1, H + 2.2), P(cx0, cy1, H + 2.2)], roof)]
-            if night:                                               # headlights at the front, which is towards us
-                fx, fy = (P(bx1, (by0 + by1) / 2, 1.6) if axis == "x" else P((bx0 + bx1) / 2, by1, 1.6))
-                parts.append(f'<circle cx="{fx:.1f}" cy="{fy:.1f}" r="1.1" fill="#f0f6fc"/>')
-            s.append(f'<g id="cc-car{axis}{name}">' + "".join(parts) + "</g>")
+    s.append(life.symbols(iso, t, pal))
     lamp = "#8b949e" if night else "#57606a"
     s.append(f'<g id="cc-lamp"><line x1="0" y1="0" x2="0" y2="-12" stroke="{lamp}" stroke-width="0.9"/>'
              f'<line x1="0" y1="-12" x2="2.8" y2="-11" stroke="{lamp}" stroke-width="0.9"/>'
@@ -330,12 +308,41 @@ def draw(days, e, today, t, css, meters, power, n=6):
     X, Y = town.X, town.Y
     inner = (EDGE, EDGE, X - EDGE, Y - EDGE)               # the town inside its belt of trees
 
-    drawing, objects, shadows = [], [], []                 # objects: (depth, svg parts), drawn back to front
+    drawing, objects, shadows = [], [], []                 # objects: (layer and depth, svg parts), drawn back to front
+
+    def put(x, y, parts, nearer=0.0):
+        """Something that stands at (x, y). What moves along a street has to pass behind the blocks in front of it and before
+        the ones at the back, so the town is drawn by layers: back row first, and in each row, block, avenue, block."""
+        if x < EDGE + 0.05 or y < EDGE + 0.05:
+            layer = (0,)
+        elif x > X - EDGE - 0.05 or y > Y - EDGE - 0.05:
+            layer = (4,)
+        else:
+            k = next((k for k in range(town.rows) if y < town.top[town.rows - 1 - k] + town.block_depth(town.rows - 1 - k) + 0.2), town.rows - 1)
+            c = min(town.cols - 1, int((x - EDGE - RING + 0.2) // (7 + AVENUE)))
+            if y < town.top[town.rows - 1 - k] - 0.2:
+                layer = (2, k - 1, 1, 0, 1)
+            elif x > EDGE + RING + c * (7 + AVENUE) + 7.2:
+                layer = (2, k, 0, 2 * c + 1, 1)
+            else:
+                layer = (2, k, 0, 2 * c)
+        objects.append((layer + (x + y + nearer,), parts))
+
+    def someone(x, y, v):
+        """A person standing there, or an object of life's by its name."""
+        X0, Y0 = Q(x, y)
+        put(x, y, [use(f"cc-p{v % 6}" if isinstance(v, int) else v, X0, Y0)])
+
+    def walker(x, y, x1, y1, who, seconds, v):
+        """Someone (or a ball, or a boat) that goes from one place to the other and back."""
+        (X0, Y0), (X1, Y1) = Q(x, y), Q(x1, y1)
+        ticks = max(4, round(seconds / life.TICK))
+        put(max(x, x1), max(y, y1), [life.stroll(X0, Y0, X1 - X0, Y1 - Y0, who, ticks, v % ticks, isinstance(who, str))])
 
     def plant(x, y, kind="cc-tree", size=1.0):
         """A tree (or a bush, or a pine) at (x, y), with its shadow."""
         X0, Y0 = Q(x, y)
-        objects.append((x + y, [use(kind, X0, Y0)]))
+        put(x, y, [use(kind, X0, Y0)])
         k = 10 * size
         cx, cy = P(x + landmarks.SUN[0] / iso.w * k, y + landmarks.SUN[1] / iso.w * k)
         shadows.append(f'<ellipse cx="{cx:.1f}" cy="{cy:.1f}" rx="{iso.w * 0.12 * size:.1f}" ry="{iso.w * 0.06 * size:.1f}"/>')
@@ -405,6 +412,40 @@ def draw(days, e, today, t, css, meters, power, n=6):
                 plant(x, y, kind, 0.75 if front else 1.0)
             u += 0.42 + (seed >> 16) % 100 / 100 * 0.35
 
+    def square(sx0, sy0, f):
+        """The public side of a month's square, behind its name: a garden with something in its middle, tables on one side, a
+        market on the other, benches, and people."""
+        v = C.variant(f)
+        mid, my = sx0 + 3.5, sy0 + 0.47
+        for a, b in ((0.06, 2.92), (4.08, 6.94)):            # the two gardens, and the round in the middle
+            drawing.append(poly(Q, rect(sx0 + a, sy0 + 0.03, sx0 + b, sy0 + 0.92), pal["lawn"], f' stroke="{pal["kerb"]}" stroke-width=".5"'))
+            drawing.append(C.line(Q(sx0 + a, my), Q(sx0 + b, my), pal["path"], 3.0))
+        drawing.append(poly(Q, blob(mid, my, 0.56, 0.5, 0, 24, 0), pal["path"]))
+        drawing.append(poly(Q, blob(mid, my, 0.47, 0.42, 0, 24, 0), pal["plaza"]))
+        put(mid, my, life.centrepiece(life.CENTRES[f.month], Q, mid, my, iso.w, t))
+        flip = v % 2                                         # tables at one end, stalls at the other
+        cafe, market = (sx0 + 4.75, sx0 + 0.75) if flip else (sx0 + 0.75, sx0 + 4.75)
+        drawing.append(poly(Q, rect(cafe - 0.3, my - 0.2, cafe + 1.5, my + 0.24), pal["path"]))
+        drawing.append(poly(Q, rect(market - 0.3, my - 0.22, market + 1.5, my + 0.3), pal["path"]))
+        for k in range(3):
+            someone(cafe + k * 0.55, my + (0.1 if k % 2 else -0.08), f"cc-table{(v >> 3) % 3}")
+            someone(cafe + 0.18 + k * 0.55, my + 0.16, (v >> (5 + k)) + k)
+            someone(market + k * 0.57, my - 0.02, f"cc-stall{(k + v) % 3}")
+            someone(market + 0.1 + k * 0.57, my + 0.27, (v >> (9 + k)) + 2 * k + 1)
+        for q in (-0.78, 0.78):
+            someone(mid + q, my - 0.17, "cc-bench")
+        for k in range(12):                                  # trees along the back and at the corners
+            x = 0.25 + k * 0.59
+            if abs(x - 3.5) > 0.6:
+                plant(sx0 + x, sy0 + 0.1, ("cc-small", "cc-tree", "cc-bush")[(v >> (2 * k)) % 3], 0.75)
+        for x, y in ((0.2, 0.78), (2.75, 0.8), (4.25, 0.8), (6.8, 0.78)):
+            plant(sx0 + x, sy0 + y, "cc-bush", 0.75)
+        walker(sx0 + 0.3, sy0 + 1.0, sx0 + 2.6, sy0 + 1.0, v % 6, 17, v >> 4)
+        walker(sx0 + 6.7, sy0 + 1.02, sx0 + 4.0, sy0 + 1.02, (v >> 3) % 6, 19, v >> 7)
+        walker(mid - 0.62, sy0 + 0.98, mid + 0.7, sy0 + 0.98, (v >> 6) % 6, 9, v >> 9)
+
+    spare = []                                              # the rows that a month does not use
+
     # Blocks: one per week of each month, and the month's square in front. A row that a month does not use is a garden.
     for i, f in enumerate(town.firsts):
         ox, oy = town.origin(i)
@@ -414,16 +455,14 @@ def draw(days, e, today, t, css, meters, power, n=6):
             garden = j < D - town.weeks[i]
             drawing += block(ox - WALK, y0 - WALK, ox + 7 + WALK, y0 + 1 + WALK, pal["park"] if garden else None)
             if garden:
-                for k in range(7):
-                    plant(ox + k + 0.5, y0 + (0.3 if k % 2 else 0.7), "cc-pine" if k % 3 == 1 else "cc-tree")
+                spare.append((ox, y0, C.variant(f + dt.timedelta(days=j))))
         sx0, sy0, sx1, sy1 = town.square(i)
         drawing += block(sx0 - WALK, sy0 - WALK, sx1 + WALK, sy1 + WALK, pal["stone"])
         for k in range(1, 14):                              # paving stones
             drawing.append(C.line(Q(sx0 + k * 0.5, sy0), Q(sx0 + k * 0.5, sy1), pal["tile"], 0.5))
-        drawing.append(C.line(Q(sx0, (sy0 + sy1) / 2), Q(sx1, (sy0 + sy1) / 2), pal["tile"], 0.5))
-        drawing.append(poly(Q, rect(sx0 + 0.05, sy0 - 0.03, sx1 - 0.05, sy0 + 0.2), pal["park"], f' stroke="{pal["kerb"]}" stroke-width=".6"'))
-        for k in range(12):                                 # a bed of trees and bushes along the back of the square
-            plant(sx0 + 0.35 + k * 0.573, sy0 + 0.09, "cc-bush" if k % 2 else "cc-small", 0.75)
+        for k in (1.12, 1.48):
+            drawing.append(C.line(Q(sx0, sy0 + k), Q(sx1, sy0 + k), pal["tile"], 0.5))
+        square(sx0, sy0, f)
 
     # Where the last row of months is short, the town has a park with a lake.
     for i in range(n, town.cols * town.rows):
@@ -462,7 +501,10 @@ def draw(days, e, today, t, css, meters, power, n=6):
                 drawing.append(f'<polyline points="{" ".join("%.1f,%.1f" % Q(*q) for q in run)}" fill="none" stroke="{pal["mark"]}" stroke-width=".7"/>')
             for gx in (a + m, c - m):                       # the goals
                 g0, g1, g2, g3 = Q(gx, y0 + 0.41), Q(gx, y0 + 0.41, 3), Q(gx, y0 + 0.59, 3), Q(gx, y0 + 0.59)
-                objects.append((gx + y0 + 0.5, ['<polyline points="%s" fill="none" stroke="%s" stroke-width=".8"/>' % (" ".join("%.1f,%.1f" % q for q in (g0, g1, g2, g3)), pal["fence"])]))
+                put(gx, y0 + 0.5, ['<polyline points="%s" fill="none" stroke="%s" stroke-width=".8"/>' % (" ".join("%.1f,%.1f" % q for q in (g0, g1, g2, g3)), pal["fence"])])
+            for k, (fx, fy) in enumerate(((-0.72, 0.42), (-0.42, 0.66), (-0.2, 0.34), (0.12, 0.62), (0.36, 0.3), (0.66, 0.56))):      # a match
+                someone(cx + fx, y0 + fy, 0 if k % 2 else 3)
+            walker(cx - 0.62, y0 + 0.56, cx + 0.55, y0 + 0.44, "cc-ball", 3 + v % 3, v)
         elif long == 2:
             cx, cy = x0 + 1, y0 + 0.5
             used = (cx - 0.42, cx + 0.42)
@@ -471,7 +513,11 @@ def draw(days, e, today, t, css, meters, power, n=6):
             drawing.append(poly(Q, blob(cx, cy, 0.22, 0.22, 0, 20, 0), pal["plaza"]))
             drawing.append(poly(Q, blob(cx, cy, 0.17, 0.17, 0, 20, 0), "url(#cc-water)"))
             (fx, fy), (tx, ty) = Q(cx, cy), Q(cx, cy, 5)
-            objects.append((cx + cy, [f'<path d="M{fx:.1f} {fy:.1f}L{tx:.1f} {ty:.1f}M{tx:.1f} {ty:.1f}q-2.4 .4 -2.8 3.6M{tx:.1f} {ty:.1f}q2.4 .4 2.8 3.6" fill="none" stroke="{pal["rim"]}" stroke-width=".9" stroke-linecap="round"/>']))
+            put(cx, cy, [f'<path d="M{fx:.1f} {fy:.1f}L{tx:.1f} {ty:.1f}M{tx:.1f} {ty:.1f}q-2.4 .4 -2.8 3.6M{tx:.1f} {ty:.1f}q2.4 .4 2.8 3.6" fill="none" stroke="{pal["rim"]}" stroke-width=".9" stroke-linecap="round"/>'])
+            for q in (-0.6, 0.6):
+                someone(cx + q, cy - 0.12, "cc-bench")
+            someone(cx - 0.3, cy + 0.3, v)
+            walker(x0 + 0.15, cy, x0 + 0.65, cy, (v >> 3) % 6, 9, v)
         k = 0
         while (x := x0 + 0.22 + k * 0.36) < x0 + long - 0.1:
             for row, y in enumerate((0.16, 0.5, 0.84)):
@@ -481,6 +527,32 @@ def draw(days, e, today, t, css, meters, power, n=6):
                 kind = "cc-bush" if row == 2 and q % 2 else "cc-big" if q == 5 and row == 0 else "cc-pine" if q == 3 else "cc-tree" if row < 2 else "cc-small"
                 plant(x + (q - 4) * 0.012, y0 + y, kind)
             k += 1
+
+    # A whole row to spare: a pitch, a playground, an allotment with its beds, and a meadow to eat on the grass.
+    for ox, y0, v in spare:
+        side = v % 2
+        green(ox + (4 if side else 0), y0, 3, v)
+        x = ox if side else ox + 3
+        drawing.append(poly(Q, rect(x, y0, x + 4, y0 + 1), pal["lawn"]))
+        drawing.append(C.line(Q(x + 0.05, y0 + 0.86), Q(x + 3.95, y0 + 0.86), pal["path"], 2.2))
+        drawing.append(poly(Q, blob(x + 0.62, y0 + 0.44, 0.46, 0.32, v, 18, 0.05), pal["dirt"]))
+        someone(x + 0.48, y0 + 0.36, "cc-swing")
+        someone(x + 0.84, y0 + 0.5, "cc-slide")
+        for k in range(4):                                  # the allotment
+            a = x + 1.4 + k * 0.27
+            drawing.append(poly(Q, rect(a, y0 + 0.16, a + 0.19, y0 + 0.72), pal["soil"][0]))
+            for q in range(4):
+                (X0, Y0), color = Q(a + 0.095, y0 + 0.25 + q * 0.13), (pal["turf"][0], pal["shore"], "#e5654f", pal["turf"][1])[(k + v) % 4]
+                drawing.append(f'<circle cx="{X0:.1f}" cy="{Y0 - 0.8:.1f}" r="1.3" fill="{color}"/>')
+        for k in range(2):                                  # tables, and a blanket on the grass
+            someone(x + 2.9 + k * 0.6, y0 + 0.36 + k * 0.1, f"cc-table{(v + k) % 3}")
+        drawing.append(poly(Q, rect(x + 2.72, y0 + 0.56, x + 2.98, y0 + 0.76), "#e5654f" if not night else "#8a3f35"))
+        for px, py, q in ((0.6, 0.66, 0), (1.05, 0.4, 3), (2.52, 0.4, 5), (2.8, 0.6, 2), (3.1, 0.52, 7), (3.62, 0.62, 9)):
+            someone(x + px, y0 + py, (v >> 3) + q)
+        walker(x + 0.2, y0 + 0.86, x + 3.6, y0 + 0.86, v % 6, 24, v >> 5)
+        for k in range(9):
+            if k not in (3, 4):
+                plant(x + 0.2 + k * 0.46, y0 + 0.1, ("cc-tree", "cc-small", "cc-pine", "cc-big")[(v >> (2 * k)) % 4])
 
     # Lots. The days to come are bare earth, marked out.
     built = {d for d, c in shown if c}
@@ -507,7 +579,7 @@ def draw(days, e, today, t, css, meters, power, n=6):
                 plant(x0 + 0.84, y0 + 0.12, "cc-small", 0.8)
             if (v >> 2) % 3 == 0:
                 Xc, Yc = Q(x0 + 0.79, y0 + 0.72)
-                objects.append((x0 + y0 + 1.3, [use("cc-cary" + "abcd"[(v >> 4) % 4], Xc, Yc)]))
+                put(x0 + 0.79, y0 + 0.72, [use(f"cc-v{(v >> 4) % 4}{1 + 2 * ((v >> 6) % 2)}", Xc, Yc)])
         elif d in built:
             drawing.append(poly(Q, rect(x0, y0, x0 + 1, y0 + 1), pal["lawn"]))
             drawing.append(poly(Q, rect(x0 + .13, y0 + .13, x0 + .87, y0 + .87), pal["plaza"], f' stroke="{pal["kerb"]}" stroke-width=".5"'))
@@ -564,15 +636,27 @@ def draw(days, e, today, t, css, meters, power, n=6):
             for k in range(2):
                 u = cx - length / 4 + k * length / 2.6
                 drawing.append(C.line(Q(u - 0.1, y0 + 0.47 + k * 0.08), Q(u + 0.12, y0 + 0.43 + k * 0.08), pal["rim"], 1.0))
-        elif len(run) >= 2:  # a gravel path through the park
+            walker(cx - length / 2 + 0.35, y0 + 0.5, cx + length / 2 - 0.4, y0 + 0.47, f"cc-boat{v % 3}", 22 + v % 9, v)
+            someone(x0 + 0.2, y0 + 0.9, v >> 6)
+            someone(x1 - 0.3, y0 + 0.92, "cc-bench")
+        elif len(run) >= 2:  # a gravel path through the park, and a playground
             drawing.append(C.line(Q(x0 + 0.1, y0 + 0.62), Q(x1 - 0.1, y0 + 0.5), pal["path"], 2.2))
+            drawing.append(poly(Q, blob(x0 + 1, y0 + 0.5, 0.46, 0.34, v, 18, 0.05), pal["dirt"]))
+            someone(x0 + 0.86, y0 + 0.4, "cc-swing")
+            someone(x0 + 1.2, y0 + 0.56, "cc-slide")
+            someone(x0 + 1.0, y0 + 0.72, v >> 5)
+            someone(x0 + 1.3, y0 + 0.36, v >> 9)
+        else:
+            someone(x0 + 0.52, y0 + 0.5, "cc-bench")
+            if v % 2:
+                someone(x0 + 0.6, y0 + 0.62, v >> 4)
         for d in run:
             lx, ly = lots[d]
             vd = C.variant(d)
             spots = [(0.3, 0.32), (0.7, 0.66), (0.3, 0.78), (0.72, 0.24)][: 2 + vd % 3]
             for k, (sx, sy) in enumerate(spots):
                 x, y = lx + sx, ly + sy
-                if pond and abs(x - pond[0]) < pond[1] + 0.18:
+                if pond and abs(x - pond[0]) < pond[1] + 0.18 or len(run) == 2 and abs(x - x0 - 1) < 0.42:
                     continue
                 kind = "cc-pine" if (vd >> (3 + k)) % 4 == 0 else "cc-big" if (vd >> (5 + k)) % 5 == 0 else "cc-tree"
                 plant(x, y, kind)
@@ -589,34 +673,12 @@ def draw(days, e, today, t, css, meters, power, n=6):
     size = min(19, iso.w * 0.5, *(room / (0.58 * len(a) + 0.6 * 0.72 * len(b) + 1) for a, b in names))
     for i, (name, total) in enumerate(names):                # one size for all, the largest that fits the longest
         sx0, sy0, sx1, sy1 = town.square(i)
-        drawing.append(ground_text(up, sx0 + 0.25, sy0 + 0.8, name, f"{size:.1f}", t["text"], "Bric", 800, 0.85))
-        drawing.append(ground_text(up, sx1 - 0.25, sy0 + 0.8, total, f"{size * 0.72:.1f}", t["muted"], "Int", 600, anchor="end"))
+        drawing.append(ground_text(up, sx0 + 0.25, sy1 - 0.2, name, f"{size:.1f}", t["text"], "Bric", 800, 0.85))
+        drawing.append(ground_text(up, sx1 - 0.25, sy1 - 0.2, total, f"{size * 0.72:.1f}", t["muted"], "Int", 600, anchor="end"))
 
-    # Cars on the avenues and the ring road, and street lamps at the ends of every block.
-    cars = []
-    for axis, at in town.avenues():
-        length = X if axis == "x" else Y
-        stops = crossings_x if axis == "x" else crossings_y
-        u = EDGE + 0.5
-        seed = (C.variant(today) >> (7 * len(cars) % 90)) & 0xFFFF
-        while u < length - EDGE - 0.5:
-            if all(abs(u - s0) > 0.9 for s0 in stops):
-                seed = (seed * 1103515245 + 12345) % 2 ** 31
-                if seed % 3 == 0:
-                    lane = 0.22 if at in (a_ring, X - a_ring, Y - a_ring) else 0.42          # clear of the median
-                    lane = -lane if (seed >> 8) % 2 else lane
-                    if axis == "x" and at > Y - EDGE - RING:      # in front of the squares, only the outer lane
-                        lane = 0.14
-                    cars.append((axis, at + lane, u, "abcd"[(seed >> 10) % 4]))
-            u += 0.9
-    for axis, at, u, color in cars:
-        x, y = (u, at) if axis == "x" else (at, u)
-        Xc, Yc = P(x, y)
-        objects.append((x + y, [use(f"cc-car{axis}{color}", Xc, Yc)]))
-        if night:
-            fx, fy = (x + 0.45, y) if axis == "x" else (x, y + 0.45)
-            Xf, Yf = P(fx, fy)
-            drawing.append(f'<ellipse cx="{Xf:.1f}" cy="{Yf:.1f}" rx="{iso.w * 0.2:.1f}" ry="{iso.w * 0.1:.1f}" fill="url(#cc-pool)"/>')
+    # Street lamps at the ends of every block, people on the pavements, and the traffic.
+    traffic = life.Traffic(town, EDGE, RING, AVENUE, C.variant(town.firsts[0]) % 2 ** 31)
+    objects += [(layer, [svg]) for layer, svg in traffic.draw(P)]
     for i, f in enumerate(town.firsts):
         ox, oy = town.origin(i)
         D = town.depth[i // town.cols]
@@ -625,10 +687,17 @@ def draw(days, e, today, t, css, meters, power, n=6):
             for lx in (ox - WALK / 2, ox + 7 + WALK / 2):
                 ly = y0 + 0.5
                 Xl, Yl = Q(lx, ly)
-                objects.append((lx + ly, [use("cc-lamp", Xl, Yl)]))
+                put(lx, ly, [use("cc-lamp", Xl, Yl)])
                 if night:
                     Xp, Yp = P(lx + 0.12, ly)
                     drawing.append(f'<ellipse cx="{Xp:.1f}" cy="{Yp:.1f}" rx="{iso.w * 0.42:.1f}" ry="{iso.w * 0.21:.1f}" fill="url(#cc-pool)"/>')
+
+    for d, (x0, y0) in lots.items():                         # people on the pavement, in front of the lots
+        v = C.variant(d) >> 20
+        if d <= today and v % 5 < 2:
+            someone(x0 + 0.15 + (v >> 4) % 7 / 10, y0 + 1.05, v >> 8)
+        elif d <= today and v % 5 == 2:
+            walker(x0 + 0.1, y0 + 1.05, min(x0 + 0.9 + (v >> 5) % 2, lots[d][0] - column(d) + 6.9), y0 + 1.05, (v >> 8) % 6, 12 + v % 9, v)
 
     # The days themselves.
     top = max((m[0] for m in real.values()), default=1)
@@ -668,7 +737,7 @@ def draw(days, e, today, t, css, meters, power, n=6):
             tip = Q(gx + 0.5, gy + 0.5, h)
         if d == e["best_date"]:
             label = tip
-        objects.append((gx + gy + 1, parts))
+        put(gx + 0.5, gy + 0.5, parts)
     # Today: a crane, as the day is not over.
     today_tag = None
     if today in lots:
@@ -680,7 +749,7 @@ def draw(days, e, today, t, css, meters, power, n=6):
         elif c:
             h_today = 6 + (165 * 0.82 - 6) * (c / peak) ** 0.8
         parts, today_tag = crane(Q, gx + 0.14, gy + 0.14, max(56, h_today + 26), pal["steel"], night)
-        objects.append((gx + gy + 0.3, parts))
+        put(gx + 0.14, gy + 0.14, parts, 0.02)
 
     objects.sort(key=lambda o: o[0])
     under = len(drawing)
@@ -728,7 +797,7 @@ def draw(days, e, today, t, css, meters, power, n=6):
     months_word = f"{n} months" if n > 1 else "month"
     s = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" '
          f'aria-label="My last {months_word} on GitHub: {C.thousands(e["total"])} contributions, as a town with a neighbourhood for each month">',
-         f"<defs><style>{css}</style>{landmarks.defs(t) if meters else ''}{defs(iso, t, pal)}</defs>",
+         f"<defs><style>{css}{life.WALK_CSS}{traffic.css(P)}</style>{landmarks.defs(t) if meters else ''}{defs(iso, t, pal)}</defs>",
          f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="14" fill="{t["background"]}" stroke="{t["border"]}"/>',
          *sky,
          f'<g transform="translate({dx:.1f},{dy:.1f})' + (f' scale({scale:.3f})' if abs(scale - 1) > 1e-3 else "") + '">', *drawing]
